@@ -732,6 +732,53 @@
         const _BloomDepthTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
         _BloomDepthTarget.depthTexture = new THREE.DepthTexture(window.innerWidth, window.innerHeight);
 
+        // ===== Elevator glass: screen-space defocus =====
+        // No texture is mapped onto the cabin. The cabin reads a blurred copy of
+        // the already-rendered scene in screen space, so text and objects behind
+        // it genuinely smear. Screen-space UVs avoid the cylinder UV seam.
+        const _GlassSize = new THREE.Vector2(
+            Math.max(1, Math.floor(window.innerWidth / 2)),
+            Math.max(1, Math.floor(window.innerHeight / 2))
+        );
+        const _GlassSceneTarget = new THREE.WebGLRenderTarget(_GlassSize.x, _GlassSize.y, {
+            minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
+        });
+        const _GlassBlurA = new THREE.WebGLRenderTarget(_GlassSize.x, _GlassSize.y, {
+            minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false
+        });
+        const _GlassBlurB = _GlassBlurA.clone();
+        const _GlassBlurMaterial = new THREE.ShaderMaterial({
+            uniforms: {
+                tDiffuse: { value: null },
+                uTexelSize: { value: new THREE.Vector2(1 / _GlassSize.x, 1 / _GlassSize.y) },
+                uDirection: { value: new THREE.Vector2(1, 0) },
+                uRadius: { value: 1.6 },
+            },
+            vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+            fragmentShader: `
+                uniform sampler2D tDiffuse;
+                uniform vec2 uTexelSize;
+                uniform vec2 uDirection;
+                uniform float uRadius;
+                varying vec2 vUv;
+                void main() {
+                    vec2 step = uDirection * uTexelSize * uRadius;
+                    vec4 c = texture2D(tDiffuse, vUv) * 0.227027;
+                    c += texture2D(tDiffuse, vUv + step * 1.384615) * 0.316216;
+                    c += texture2D(tDiffuse, vUv - step * 1.384615) * 0.316216;
+                    c += texture2D(tDiffuse, vUv + step * 3.230769) * 0.070270;
+                    c += texture2D(tDiffuse, vUv - step * 3.230769) * 0.070270;
+                    gl_FragColor = c;
+                }
+            `,
+            depthTest: false,
+            depthWrite: false,
+        });
+        const _GlassBlurQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), _GlassBlurMaterial);
+        _GlassBlurQuad.frustumCulled = false;
+        const _GlassBlurScene = new THREE.Scene();
+        _GlassBlurScene.add(_GlassBlurQuad);
+
         // ===== Monte Carlo path-tracing style sampling pass =====
         // Grain is only invisible on the dark parts of the frame and very obvious on
         // bright pixels (lit windows), where it reads as flicker. Keep a light grain,
@@ -990,74 +1037,51 @@
                 this._glassMaterial = new THREE.ShaderMaterial({
                     uniforms: {
                         uTime: { value: 0 },
-                        uOpacity: { value: 0.05 },
-                        uBaseColor: { value: new THREE.Color(0.45, 0.6, 0.85) },
-                        uFresnelColor: { value: new THREE.Color(0.55, 0.75, 1.0) },
-                        uSpecularColor: { value: new THREE.Color(0.85, 0.92, 1.0) },
-                        uFresnelPower: { value: 3.0 },
-                        uSpecularPower: { value: 128.0 },
-                        uEdgeGlowIntensity: { value: 1.0 },
-                        uRefractionStrength: { value: 0.04 },
+                        tGlassBackdrop: { value: _GlassBlurB.texture },
+                        uHazeColor: { value: new THREE.Color(0.94, 0.97, 1.0) },
+                        uHazeAmount: { value: 0.018 },
+                        uRimAmount: { value: 0.03 },
                     },
                     vertexShader: `
                         varying vec3 vNormal;
                         varying vec3 vViewPosition;
-                        varying vec3 vWorldPosition;
-                        varying vec2 vUv;
+                        varying vec4 vClipPosition;
                         void main() {
-                            vUv = uv;
                             vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-                            vWorldPosition = worldPosition.xyz;
                             vec4 mvPosition = viewMatrix * worldPosition;
                             vViewPosition = -mvPosition.xyz;
                             vNormal = normalize(normalMatrix * normal);
                             gl_Position = projectionMatrix * mvPosition;
+                            vClipPosition = gl_Position;
                         }
                     `,
                     fragmentShader: `
                         uniform float uTime;
-                        uniform float uOpacity;
-                        uniform vec3 uBaseColor;
-                        uniform vec3 uFresnelColor;
-                        uniform vec3 uSpecularColor;
-                        uniform float uFresnelPower;
-                        uniform float uSpecularPower;
-                        uniform float uEdgeGlowIntensity;
-                        uniform float uRefractionStrength;
+                        uniform sampler2D tGlassBackdrop;
+                        uniform vec3 uHazeColor;
+                        uniform float uHazeAmount;
+                        uniform float uRimAmount;
                         varying vec3 vNormal;
                         varying vec3 vViewPosition;
-                        varying vec3 vWorldPosition;
-                        varying vec2 vUv;
+                        varying vec4 vClipPosition;
+
                         void main() {
+                            // クリップ座標から画面UVを作るため、円柱のUV継ぎ目は存在しない
+                            vec2 screenUv = (vClipPosition.xy / vClipPosition.w) * 0.5 + 0.5;
+                            vec3 backdrop = texture2D(tGlassBackdrop, clamp(screenUv, 0.001, 0.999)).rgb;
+
                             vec3 viewDir = normalize(vViewPosition);
                             vec3 normal = normalize(vNormal);
-                            float NdotV = abs(dot(viewDir, normal));
-                            float fresnel = pow(1.0 - NdotV, uFresnelPower);
-                            vec3 refracted = refract(-viewDir, normal, 0.67);
-                            vec2 refractOffset = refracted.xy * uRefractionStrength;
-                            vec3 lightDir1 = normalize(vec3(1.0, 1.0, 0.5));
-                            vec3 lightDir2 = normalize(vec3(-0.5, 0.5, -1.0));
-                            vec3 lightDir3 = normalize(vec3(0.0, -0.3, 1.0));
-                            vec3 halfVec1 = normalize(viewDir + lightDir1);
-                            vec3 halfVec2 = normalize(viewDir + lightDir2);
-                            vec3 halfVec3 = normalize(viewDir + lightDir3);
-                            float spec1 = pow(max(dot(normal, halfVec1), 0.0), uSpecularPower);
-                            float spec2 = pow(max(dot(normal, halfVec2), 0.0), uSpecularPower * 0.5);
-                            float spec3 = pow(max(dot(normal, halfVec3), 0.0), uSpecularPower * 0.3);
-                            float caustic1 = sin(vWorldPosition.y * 5.0 + uTime * 1.2 + vWorldPosition.x * 3.0) * 0.5 + 0.5;
-                            float caustic2 = sin(vWorldPosition.y * 4.0 - uTime * 0.9 + vWorldPosition.z * 2.5) * 0.5 + 0.5;
-                            float caustic = pow(caustic1 * caustic2, 3.0) * 0.2;
-                            float edgeGlow = pow(1.0 - NdotV, 5.0) * uEdgeGlowIntensity;
-                            float shimmer = sin(vWorldPosition.y * 10.0 + uTime * 2.0) * 0.03 + 0.97;
-                            vec3 color = uBaseColor * 0.08 * shimmer;
-                            color += uFresnelColor * fresnel * 0.4;
-                            color += uSpecularColor * (spec1 * 0.5 + spec2 * 0.3 + spec3 * 0.15) * shimmer;
-                            color += vec3(0.35, 0.55, 0.95) * edgeGlow;
-                            color += vec3(0.3, 0.5, 0.85) * caustic;
-                            color += vec3(0.15, 0.25, 0.4) * refractOffset.x;
-                            float alpha = uOpacity + fresnel * 0.45 + (spec1 + spec2 + spec3) * 0.18 + edgeGlow * 0.22;
-                            alpha = clamp(alpha, 0.0, 0.6);
-                            gl_FragColor = vec4(color, alpha);
+                            float fresnel = pow(1.0 - abs(dot(viewDir, normal)), 4.0);
+
+                            // 白いくすみはごく薄く。奥のにじみは背景画像自体で表現する
+                            vec3 color = mix(backdrop, uHazeColor, uHazeAmount + fresnel * uRimAmount);
+
+                            vec3 lightDir = normalize(vec3(0.35, 0.9, 0.55));
+                            float spec = pow(max(dot(normal, normalize(viewDir + lightDir)), 0.0), 96.0);
+                            color += vec3(0.9, 0.95, 1.0) * spec * (0.02 + 0.005 * sin(uTime * 0.4));
+
+                            gl_FragColor = vec4(color, 1.0);
                         }
                     `,
                     transparent: true,
@@ -1168,6 +1192,8 @@
                     this.buttonPanel.add(button);
                     this.floorButtons.push(button);
                 }
+                // ガラス面より後に描画して、操作パネルがにじみに消えないようにする
+                this.buttonPanel.traverse((object) => { object.renderOrder = 1; });
             }
             createCurvedPanelFrame(xCenter, yCenter, radius, width, height) {
                 const frameMaterial = new THREE.LineBasicMaterial({
@@ -1270,6 +1296,33 @@
                         this.floorButtons[i].userData.outline.material.color.copy(color);
                     }
                 }
+            }
+
+            RenderGlassBackdrop(renderer, scene, camera) {
+                if (!this.mesh || !this._glassMaterial) return;
+                const previousTarget = renderer.getRenderTarget();
+
+                // 乗りかご（操作パネル含む）を除いたシーンを描き、それをぼかす
+                this.mesh.visible = false;
+                renderer.setRenderTarget(_GlassSceneTarget);
+                renderer.clear(true, true, true);
+                renderer.render(scene, camera);
+                this.mesh.visible = true;
+
+                const blur = (source, target, x, y) => {
+                    _GlassBlurMaterial.uniforms.tDiffuse.value = source.texture;
+                    _GlassBlurMaterial.uniforms.uDirection.value.set(x, y);
+                    renderer.setRenderTarget(target);
+                    renderer.render(_GlassBlurScene, camera);
+                };
+                blur(_GlassSceneTarget, _GlassBlurA, 1, 0);
+                blur(_GlassBlurA, _GlassBlurB, 0, 1);
+                blur(_GlassBlurB, _GlassBlurA, 1, 0);
+                blur(_GlassBlurA, _GlassBlurB, 0, 1);
+                blur(_GlassBlurB, _GlassBlurA, 1, 0);
+                blur(_GlassBlurA, _GlassBlurB, 0, 1);
+
+                renderer.setRenderTarget(previousTarget);
             }
 
             Update(time) {
@@ -5344,6 +5397,10 @@
                     this._LoadingRevealed = true;
                     _LoadingScreen.finish();
                 }
+                // ガラス越しに見せる背景を、ガラスを除いたシーンから先にぼかしておく
+                if (this._Elevator && this._Elevator.mesh) {
+                    this._Elevator.RenderGlassBackdrop(Renderer, Scene, Camera.Object);
+                }
                 if (_MC_Enabled) {
                     Renderer.setRenderTarget(_SampledTarget);
                     Renderer.render(Scene, Camera.Object);
@@ -6446,6 +6503,12 @@
             _AccumTargetB.setSize(_dbw, _dbh);
             _FinalTarget.setSize(_dbw, _dbh);
             _FXAAMaterial.uniforms.resolution.value.set(1 / _dbw, 1 / _dbh);
+            const _gw = Math.max(1, Math.floor(_w / 2));
+            const _gh = Math.max(1, Math.floor(_h / 2));
+            _GlassSceneTarget.setSize(_gw, _gh);
+            _GlassBlurA.setSize(_gw, _gh);
+            _GlassBlurB.setSize(_gw, _gh);
+            _GlassBlurMaterial.uniforms.uTexelSize.value.set(1 / _gw, 1 / _gh);
             if (Manager) Manager._MC_Reset = true;
         }, false);
 
