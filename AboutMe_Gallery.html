@@ -669,6 +669,7 @@
         Renderer.toneMappingExposure = 1.0;
 
         const BLOOM_LAYER = 1;
+        const GLASS_MASK_LAYER = 2;
 
         const _BloomComposer = new EffectComposer(Renderer);
         _BloomComposer.renderToScreen = false;
@@ -682,6 +683,8 @@
                 tDiffuse: { value: null },
                 tSceneDepth: { value: null },
                 tGlowDepth: { value: null },
+                tGlassMask: { value: null },
+                tBloomBlurred: { value: null },
                 uNear: { value: 0.05 },
                 uFar: { value: 1500 },
             },
@@ -690,6 +693,8 @@
                 uniform sampler2D tDiffuse;
                 uniform sampler2D tSceneDepth;
                 uniform sampler2D tGlowDepth;
+                uniform sampler2D tGlassMask;
+                uniform sampler2D tBloomBlurred;
                 uniform float uNear;
                 uniform float uFar;
                 varying vec2 vUv;
@@ -698,11 +703,17 @@
                     return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
                 }
                 void main() {
+                    // ガラス越しは Bloom もぼかして足す。捨てると中から見たときに
+                    // 画面全体のグローが消えて極端に暗くなるため。
+                    vec3 glowColor = texture2D(tDiffuse, vUv).rgb;
+                    if (texture2D(tGlassMask, vUv).r > 0.5) {
+                        glowColor = texture2D(tBloomBlurred, vUv).rgb;
+                    }
                     float glowDepth = texture2D(tGlowDepth, vUv).r;
                     float sceneDepth = texture2D(tSceneDepth, vUv).r;
                     if (glowDepth >= 0.9999) {
                         if (sceneDepth >= 0.9999) {
-                            gl_FragColor = texture2D(tDiffuse, vUv);
+                            gl_FragColor = vec4(glowColor, 1.0);
                         } else {
                             discard;
                         }
@@ -716,7 +727,7 @@
                     // whole skyline were painted over the nearer towers, blinking
                     // and drifting on top of their windows. Compare metric depth.
                     if (linearDepth(sceneDepth) + 1.0 < linearDepth(glowDepth)) discard;
-                    gl_FragColor = texture2D(tDiffuse, vUv);
+                    gl_FragColor = vec4(glowColor, 1.0);
                 }
             `,
             depthTest: false, depthWrite: false, transparent: true,
@@ -778,6 +789,33 @@
         _GlassBlurQuad.frustumCulled = false;
         const _GlassBlurScene = new THREE.Scene();
         _GlassBlurScene.add(_GlassBlurQuad);
+
+        // ガラス面だけのマスク。Bloom合成でシャープなグローを除くために使う
+        const _GlassMaskTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+            minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false
+        });
+        const _GlassMaskMaterial = new THREE.MeshBasicMaterial({
+            color: 0xffffff, side: THREE.DoubleSide,
+            depthTest: false, depthWrite: false, fog: false,
+        });
+        _BloomCompositeMaterial.uniforms.tGlassMask.value = _GlassMaskTarget.texture;
+
+        // ガラス越しの Bloom もにじませるための別バッファ
+        const _BloomBlurA = new THREE.WebGLRenderTarget(_GlassSize.x, _GlassSize.y, {
+            minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false
+        });
+        const _BloomBlurB = _BloomBlurA.clone();
+        _BloomCompositeMaterial.uniforms.tBloomBlurred.value = _BloomBlurB.texture;
+        const _BlurBloomForGlass = () => {
+            _GlassBlurMaterial.uniforms.tDiffuse.value = _BloomComposer.readBuffer.texture;
+            _GlassBlurMaterial.uniforms.uDirection.value.set(1, 0);
+            Renderer.setRenderTarget(_BloomBlurA);
+            Renderer.render(_GlassBlurScene, Camera.Object);
+            _GlassBlurMaterial.uniforms.tDiffuse.value = _BloomBlurA.texture;
+            _GlassBlurMaterial.uniforms.uDirection.value.set(0, 1);
+            Renderer.setRenderTarget(_BloomBlurB);
+            Renderer.render(_GlassBlurScene, Camera.Object);
+        };
 
         // ===== Monte Carlo path-tracing style sampling pass =====
         // Grain is only invisible on the dark parts of the frame and very obvious on
@@ -1090,6 +1128,7 @@
                 });
 
                 this.mesh = new THREE.Mesh(geometry, this._glassMaterial);
+                this.mesh.layers.enable(GLASS_MASK_LAYER);
                 this.scene.add(this.mesh);
                 this.mesh.position.set(0, height / 2, 0);
 
@@ -1192,7 +1231,8 @@
                     this.buttonPanel.add(button);
                     this.floorButtons.push(button);
                 }
-                // ガラス面より後に描画して、操作パネルがにじみに消えないようにする
+                // 中にいるときはガラスの後に描いてシャープに見せる。
+                // 外にいるときはパネル自体を非表示にして、にじみ背景だけを見せる。
                 this.buttonPanel.traverse((object) => { object.renderOrder = 1; });
             }
             createCurvedPanelFrame(xCenter, yCenter, radius, width, height) {
@@ -1301,13 +1341,34 @@
             RenderGlassBackdrop(renderer, scene, camera) {
                 if (!this.mesh || !this._glassMaterial) return;
                 const previousTarget = renderer.getRenderTarget();
+                const previousLayers = camera.layers.mask;
 
-                // 乗りかご（操作パネル含む）を除いたシーンを描き、それをぼかす
-                this.mesh.visible = false;
+                // カメラが乗りかごの中にいるかどうかで、パネルと光る球の描き順を変える。
+                // 中 → ガラスの後に描いてシャープ／外 → ガラスの前に描いてにじませる。
+                const dx = camera.position.x - this.mesh.position.x;
+                const dy = camera.position.y - this.mesh.position.y;
+                const dz = camera.position.z - this.mesh.position.z;
+                const inside = (dx * dx + dz * dz <= 1.0 * 1.0) && Math.abs(dy) <= 1.5;
+                this._cameraInside = inside;
+                const sphereOrder = inside ? 1 : -1;
+                if (Manager && Manager._Button_Home) Manager._Button_Home.renderOrder = sphereOrder;
+                if (Manager && Manager._Button_Music) Manager._Button_Music.renderOrder = sphereOrder;
+
+                // Bloom専用のUI文字や魚もぼかし元に含めるため、レイヤーを一時的に追加。
+                // ガラス面だけを外し、子の操作パネル／文字は残す（＝にじみ対象）。
+                this.buttonPanel.visible = true;
+                camera.layers.enable(BLOOM_LAYER);
+                this.mesh.layers.disable(0);
+                this.mesh.layers.disable(GLASS_MASK_LAYER);
                 renderer.setRenderTarget(_GlassSceneTarget);
                 renderer.clear(true, true, true);
                 renderer.render(scene, camera);
-                this.mesh.visible = true;
+                this.mesh.layers.enable(0);
+                this.mesh.layers.enable(GLASS_MASK_LAYER);
+                camera.layers.mask = previousLayers;
+                // 外から見たときはフロアボードを本描画しない（にじみ背景だけを見せる）。
+                // 中にいるときは renderOrder=1 でガラスの後に描き、シャープに保つ。
+                this.buttonPanel.visible = inside;
 
                 const blur = (source, target, x, y) => {
                     _GlassBlurMaterial.uniforms.tDiffuse.value = source.texture;
@@ -1321,6 +1382,16 @@
                 blur(_GlassBlurA, _GlassBlurB, 0, 1);
                 blur(_GlassBlurB, _GlassBlurA, 1, 0);
                 blur(_GlassBlurA, _GlassBlurB, 0, 1);
+
+                // ガラス面だけのマスクを作り、Bloom合成でシャープな描画を除く
+                const previousMaterial = this.mesh.material;
+                this.mesh.material = _GlassMaskMaterial;
+                camera.layers.set(GLASS_MASK_LAYER);
+                renderer.setRenderTarget(_GlassMaskTarget);
+                renderer.clear(true, true, true);
+                renderer.render(scene, camera);
+                camera.layers.mask = previousLayers;
+                this.mesh.material = previousMaterial;
 
                 renderer.setRenderTarget(previousTarget);
             }
@@ -5276,8 +5347,8 @@
                     guideText.Depth_Test = true;
                     guideText.Depth_Write = true;
                     this.placeMainFloorTextOnElevatorCylinder(guideText, 2.5);
-                    if (guideText.Mesh_Front) guideText.Mesh_Front.layers.set(BLOOM_LAYER);
-                    if (guideText.Mesh_Back) guideText.Mesh_Back.layers.set(BLOOM_LAYER);
+                    if (guideText.Mesh_Front) guideText.Mesh_Front.layers.enable(BLOOM_LAYER);
+                    if (guideText.Mesh_Back) guideText.Mesh_Back.layers.enable(BLOOM_LAYER);
                     this._Category_Texts.push(guideText);
 
                     main_categories.forEach((main_category, main_index) => {
@@ -5293,8 +5364,8 @@
                         main_category_text.Depth_Test = true;
                         main_category_text.Depth_Write = true;
                         this.placeMainFloorTextOnElevatorCylinder(main_category_text, category_y + 2.5);
-                        if (main_category_text.Mesh_Front) main_category_text.Mesh_Front.layers.set(BLOOM_LAYER);
-                        if (main_category_text.Mesh_Back) main_category_text.Mesh_Back.layers.set(BLOOM_LAYER);
+                        if (main_category_text.Mesh_Front) main_category_text.Mesh_Front.layers.enable(BLOOM_LAYER);
+                        if (main_category_text.Mesh_Back) main_category_text.Mesh_Back.layers.enable(BLOOM_LAYER);
                         this._Category_Texts.push(main_category_text);
 
                         switch (main_category) {
@@ -5413,6 +5484,7 @@
                     Renderer.render(Scene, _BloomCamera);
                     Renderer.setRenderTarget(null);
                     _BloomComposer.render();
+                    _BlurBloomForGlass();
                     _BloomCompositeMaterial.uniforms.tDiffuse.value = _BloomComposer.readBuffer.texture;
                     _BloomCompositeMaterial.uniforms.tSceneDepth.value = _SceneTarget.depthTexture;
                     _BloomCompositeMaterial.uniforms.tGlowDepth.value = _BloomDepthTarget.depthTexture;
@@ -5435,6 +5507,7 @@
                     Renderer.render(Scene, _BloomCamera);
                     Renderer.setRenderTarget(null);
                     _BloomComposer.render();
+                    _BlurBloomForGlass();
                     _BloomCompositeMaterial.uniforms.tDiffuse.value = _BloomComposer.readBuffer.texture;
                     _BloomCompositeMaterial.uniforms.tSceneDepth.value = _SceneTarget.depthTexture;
                     _BloomCompositeMaterial.uniforms.tGlowDepth.value = _BloomDepthTarget.depthTexture;
@@ -5933,8 +6006,8 @@
                 roofText.Depth_Test = true;
                 roofText.Depth_Write = true;
                 this.placeMainFloorTextOnElevatorCylinder(roofText, roofY + 2.5);
-                if (roofText.Mesh_Front) roofText.Mesh_Front.layers.set(BLOOM_LAYER);
-                if (roofText.Mesh_Back) roofText.Mesh_Back.layers.set(BLOOM_LAYER);
+                if (roofText.Mesh_Front) roofText.Mesh_Front.layers.enable(BLOOM_LAYER);
+                if (roofText.Mesh_Back) roofText.Mesh_Back.layers.enable(BLOOM_LAYER);
                 this._Category_Texts.push(roofText);
             }
 
@@ -5959,8 +6032,8 @@
                     subcategory_text.Depth_Test = true;
                 subcategory_text.Depth_Write = true;
                     subcategory_text.Position = new THREE.Vector3(subcategory_x, category_y + 3, subcategory_z);
-                    if (subcategory_text.Mesh_Front) subcategory_text.Mesh_Front.layers.set(BLOOM_LAYER);
-                    if (subcategory_text.Mesh_Back) subcategory_text.Mesh_Back.layers.set(BLOOM_LAYER);
+                    if (subcategory_text.Mesh_Front) subcategory_text.Mesh_Front.layers.enable(BLOOM_LAYER);
+                    if (subcategory_text.Mesh_Back) subcategory_text.Mesh_Back.layers.enable(BLOOM_LAYER);
                     this._Category_Texts.push(subcategory_text);
 
                     if (subcategory === "3D") {
@@ -6349,6 +6422,12 @@
                 text_plane.Mesh_Back.position.set(0, y, 0);
                 text_plane.Mesh_Front.rotation.set(0, 0, 0);
                 text_plane.Mesh_Back.rotation.set(0, 0, 0);
+                // フロア名はすりガラス越しでも読めるように、常にシャープに重ねる
+                for (const mesh of [text_plane.Mesh_Front, text_plane.Mesh_Back]) {
+                    if (!mesh) continue;
+                    mesh.renderOrder = 2;
+                    if (mesh.material) mesh.material.depthTest = false;
+                }
             }
             applyAspectRatioToImageObject(image_obj, image_path) {
                 const temp_image = new Image();
@@ -6509,6 +6588,9 @@
             _GlassBlurA.setSize(_gw, _gh);
             _GlassBlurB.setSize(_gw, _gh);
             _GlassBlurMaterial.uniforms.uTexelSize.value.set(1 / _gw, 1 / _gh);
+            _GlassMaskTarget.setSize(_w, _h);
+            _BloomBlurA.setSize(_gw, _gh);
+            _BloomBlurB.setSize(_gw, _gh);
             if (Manager) Manager._MC_Reset = true;
         }, false);
 
