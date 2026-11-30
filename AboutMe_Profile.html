@@ -50,6 +50,7 @@
             <main-navigation :drawer="Drawer" @change-drawer="ChangeDrawer"></main-navigation>
 
             <v-main id="Main">
+                <canvas id="ProfileCyberField" aria-hidden="true"></canvas>
                 <transition name="Fade_Page">
                     <v-container v-show="Ready_Page" fluid class="pa-5 profile-page">
 
@@ -246,6 +247,7 @@
 
     <style>
         :root {
+            --profile-base: #050d12;
             --hud-black: #05070a;
             --hud-panel: #0c1017;
             --hud-panel-2: #141923;
@@ -256,102 +258,32 @@
             --hud-yellow: #d6bf55;
         }
 
+        html,
+        body,
+        #App.v-application {
+            background: var(--profile-base) !important;
+        }
+
         #Main {
             position: relative;
             overflow: hidden;
-            background:
-                radial-gradient(1200px 900px at 12% -10%, rgba(52, 231, 255, 0.15), transparent 58%),
-                radial-gradient(1100px 900px at 88% -20%, rgba(214, 191, 85, 0.13), transparent 60%),
-                linear-gradient(145deg, #030406 0%, #0a101a 44%, #05070a 100%);
+            background: var(--profile-base);
         }
 
-        #Main::before {
-            content: "";
-            position: absolute;
-            inset: -30%;
-            pointer-events: none;
-            background:
-                radial-gradient(circle at 24% 30%, rgba(52, 231, 255, 0.12) 0 14%, transparent 32%),
-                radial-gradient(circle at 73% 67%, rgba(120, 143, 255, 0.08) 0 16%, transparent 40%),
-                radial-gradient(circle at 56% 50%, rgba(214, 191, 85, 0.1) 0 12%, transparent 34%);
-            filter: blur(30px);
-            animation: driftGlow 24s ease-in-out infinite alternate;
-        }
-
-        #Main::after {
-            content: "";
+        #ProfileCyberField {
             position: absolute;
             inset: 0;
+            z-index: 0;
+            display: block;
+            width: 100%;
+            height: 100%;
             pointer-events: none;
-            background:
-                repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 3px),
-                repeating-linear-gradient(90deg, rgba(52, 231, 255, 0.05) 0 1px, transparent 1px 44px),
-                repeating-linear-gradient(0deg, rgba(214, 191, 85, 0.035) 0 1px, transparent 1px 44px);
-            mix-blend-mode: screen;
-            opacity: 0.2;
-            animation: pulseGrid 12s ease-in-out infinite alternate;
         }
 
         .profile-page {
             position: relative;
             z-index: 1;
             color: var(--hud-text);
-        }
-
-        .profile-page::before {
-            content: "";
-            position: absolute;
-            inset: 0;
-            pointer-events: none;
-            background-image:
-                radial-gradient(circle, rgba(255, 255, 255, 0.5) 0.7px, transparent 0.9px),
-                radial-gradient(circle, rgba(245, 96, 132, 0.35) 0.8px, transparent 1px);
-            background-size: 46px 46px, 92px 92px;
-            background-position: 0 0, 18px 26px;
-            opacity: 0.3;
-            animation: twinkle 4s ease-in-out infinite alternate;
-        }
-
-        @keyframes driftGlow {
-            0% {
-                transform: translate(0, 0) scale(1);
-            }
-
-            33% {
-                transform: translate(-3%, 2%) scale(1.05);
-            }
-
-            66% {
-                transform: translate(2%, -3%) scale(0.95);
-            }
-
-            100% {
-                transform: translate(-1%, 1%) scale(1.02);
-            }
-        }
-
-        @keyframes pulseGrid {
-            0% {
-                opacity: 0.15;
-            }
-
-            50% {
-                opacity: 0.3;
-            }
-
-            100% {
-                opacity: 0.15;
-            }
-        }
-
-        @keyframes twinkle {
-            0% {
-                opacity: 0.2;
-            }
-
-            100% {
-                opacity: 0.45;
-            }
         }
 
         .profile-page .profile-card,
@@ -1057,6 +989,257 @@
                 this.stopHobbyPhysics();
             }
         })
+    </script>
+
+    <script>
+        (function () {
+            const canvas = document.getElementById('ProfileCyberField');
+            if (!canvas || !canvas.getContext) return;
+
+            const ctx = canvas.getContext('2d');
+            const offscreen = document.createElement('canvas');
+            const offCtx = offscreen.getContext('2d');
+            if (!offCtx) return;
+
+            const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const feed = 0.0367;
+            const kill = 0.0649;
+            const diffA = 1;
+            const diffB = 0.5;
+
+            let width = 0;
+            let height = 0;
+            let dpr = 1;
+            let gw = 0;
+            let gh = 0;
+            let a;
+            let b;
+            let nextA;
+            let nextB;
+            let image;
+            let grainPattern = null;
+            let lastFrame = 0;
+            let frameId = 0;
+            let stepCount = 0;
+
+            function hash(n) {
+                const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+                return x - Math.floor(x);
+            }
+
+            function clamp(value, min, max) {
+                return value < min ? min : value > max ? max : value;
+            }
+
+            function clampX(x) {
+                return x < 0 ? 0 : x >= gw ? gw - 1 : x;
+            }
+
+            function clampY(y) {
+                return y < 0 ? 0 : y >= gh ? gh - 1 : y;
+            }
+
+            function smoothstep(edge0, edge1, value) {
+                const t = clamp((value - edge0) / (edge1 - edge0), 0, 1);
+                return t * t * (3 - 2 * t);
+            }
+
+            function makeGrain() {
+                const grain = document.createElement('canvas');
+                grain.width = 160;
+                grain.height = 160;
+                const grainCtx = grain.getContext('2d');
+                if (!grainCtx) return;
+
+                const data = grainCtx.createImageData(160, 160);
+                for (let i = 0; i < data.data.length; i += 4) {
+                    const value = Math.random() * 255;
+                    data.data[i] = value;
+                    data.data[i + 1] = value;
+                    data.data[i + 2] = value;
+                    data.data[i + 3] = Math.random() < 0.12 ? 12 : 4;
+                }
+                grainCtx.putImageData(data, 0, 0);
+                grainPattern = ctx.createPattern(grain, 'repeat');
+            }
+
+            function seed(gx, gy, radius) {
+                for (let y = -radius; y <= radius; y++) {
+                    for (let x = -radius; x <= radius; x++) {
+                        if (x * x + y * y > radius * radius) continue;
+                        const index = clampY(gy + y) * gw + clampX(gx + x);
+                        a[index] = 0.1;
+                        b[index] = 1;
+                    }
+                }
+            }
+
+            function build() {
+                const cell = width < 700 ? 6 : 7;
+                gw = Math.max(48, Math.ceil(width / cell));
+                gh = Math.max(48, Math.ceil(height / cell));
+
+                offscreen.width = gw;
+                offscreen.height = gh;
+
+                const size = gw * gh;
+                a = new Float32Array(size);
+                b = new Float32Array(size);
+                nextA = new Float32Array(size);
+                nextB = new Float32Array(size);
+                a.fill(1);
+
+                image = offCtx.createImageData(gw, gh);
+                stepCount = 0;
+
+                const seeds = width < 700 ? 10 : 18;
+                for (let i = 0; i < seeds; i++) {
+                    const gx = Math.floor(hash(i * 13 + 1) * gw);
+                    const gy = Math.floor(hash(i * 13 + 2) * gh);
+                    seed(gx, gy, width < 700 ? 3 : 4);
+                }
+            }
+
+            function simulate() {
+                for (let y = 0; y < gh; y++) {
+                    const row = y * gw;
+                    const up = clampY(y - 1) * gw;
+                    const down = clampY(y + 1) * gw;
+
+                    for (let x = 0; x < gw; x++) {
+                        const left = clampX(x - 1);
+                        const right = clampX(x + 1);
+                        const i = row + x;
+
+                        const lapA = -a[i]
+                            + 0.2 * (a[row + left] + a[row + right] + a[up + x] + a[down + x])
+                            + 0.05 * (a[up + left] + a[up + right] + a[down + left] + a[down + right]);
+                        const lapB = -b[i]
+                            + 0.2 * (b[row + left] + b[row + right] + b[up + x] + b[down + x])
+                            + 0.05 * (b[up + left] + b[up + right] + b[down + left] + b[down + right]);
+
+                        const reaction = a[i] * b[i] * b[i];
+                        nextA[i] = clamp(a[i] + diffA * lapA - reaction + feed * (1 - a[i]), 0, 1);
+                        nextB[i] = clamp(b[i] + diffB * lapB + reaction - (kill + feed) * b[i], 0, 1);
+                    }
+                }
+
+                let swap = a;
+                a = nextA;
+                nextA = swap;
+                swap = b;
+                b = nextB;
+                nextB = swap;
+                stepCount++;
+
+                if (stepCount % 150 === 0) {
+                    const gx = Math.floor(hash(stepCount * 7 + 1) * gw);
+                    const gy = Math.floor(hash(stepCount * 7 + 2) * gh);
+                    seed(gx, gy, width < 700 ? 2 : 3);
+                }
+            }
+
+            function renderField(t) {
+                const data = image.data;
+                const shimmer = 0.94 + Math.sin(t * 0.24) * 0.06;
+
+                for (let i = 0; i < gw * gh; i++) {
+                    const v = b[i];
+                    const body = smoothstep(0.04, 0.3, v);
+                    const peak = smoothstep(0.24, 0.42, v) * shimmer;
+                    const ridge = Math.max(0, 1 - Math.abs(v - 0.18) * 10) * 0.12;
+                    const p = i * 4;
+
+                    data[p] = 5 + body * 44 + peak * 186 + ridge * 60;
+                    data[p + 1] = 13 + body * 116 + peak * 190 + ridge * 30;
+                    data[p + 2] = 18 + body * 134 + peak * 176 + ridge * 20;
+                    data[p + 3] = 255;
+                }
+
+                offCtx.putImageData(image, 0, 0);
+                ctx.imageSmoothingEnabled = true;
+                ctx.drawImage(offscreen, 0, 0, width, height);
+            }
+
+            function drawVignette() {
+                const gradient = ctx.createRadialGradient(
+                    width * 0.5, height * 0.46, Math.min(width, height) * 0.18,
+                    width * 0.5, height * 0.5, Math.max(width, height) * 0.78
+                );
+                gradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
+                gradient.addColorStop(1, 'rgba(0, 0, 0, 0.44)');
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, width, height);
+            }
+
+            function draw(t) {
+                simulate();
+
+                ctx.clearRect(0, 0, width, height);
+                ctx.fillStyle = '#050d12';
+                ctx.fillRect(0, 0, width, height);
+
+                renderField(t);
+
+                if (grainPattern) {
+                    ctx.save();
+                    ctx.globalAlpha = 0.5;
+                    ctx.globalCompositeOperation = 'screen';
+                    ctx.fillStyle = grainPattern;
+                    ctx.fillRect(0, 0, width, height);
+                    ctx.restore();
+                }
+
+                drawVignette();
+            }
+
+            function animate(now) {
+                frameId = window.requestAnimationFrame(animate);
+                if (now - lastFrame < 33) return;
+                lastFrame = now;
+                draw(now * 0.001);
+            }
+
+            function resize() {
+                const rect = canvas.parentElement ? canvas.parentElement.getBoundingClientRect() : null;
+                width = Math.max(1, Math.round((rect && rect.width) || window.innerWidth));
+                height = Math.max(1, Math.round((rect && rect.height) || window.innerHeight));
+                dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+                canvas.width = Math.round(width * dpr);
+                canvas.height = Math.round(height * dpr);
+                canvas.style.width = width + 'px';
+                canvas.style.height = height + 'px';
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+                build();
+                draw(0);
+            }
+
+            makeGrain();
+            resize();
+            if (reduceMotion) {
+                for (let i = 0; i < 240; i++) simulate();
+                draw(0);
+            } else {
+                frameId = window.requestAnimationFrame(animate);
+            }
+
+            window.addEventListener('resize', resize);
+            if (window.ResizeObserver && canvas.parentElement) {
+                new window.ResizeObserver(resize).observe(canvas.parentElement);
+            }
+
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) {
+                    if (frameId) window.cancelAnimationFrame(frameId);
+                    frameId = 0;
+                } else if (!reduceMotion && !frameId) {
+                    lastFrame = 0;
+                    frameId = window.requestAnimationFrame(animate);
+                }
+            });
+        })();
     </script>
 </body>
 
