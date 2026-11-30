@@ -486,6 +486,7 @@
                 hobbyExpanded: false,
                 jobOfferingsExpanded: false,
                 lifeJourneyExpanded: false,
+                fieldPauseTimer: null,
                 hobbies: [
                     { name: 'Plant', color: 'green lighten-4', category: 'Nature' },
                     { name: 'Piano', color: 'blue-grey lighten-4', category: 'Art' },
@@ -561,43 +562,105 @@
             },
             methods: {
                 expandBeforeEnter: function (el) {
+                    el.style.transition = 'none';
                     el.style.height = '0';
+                    el.style.opacity = '0';
                     el.style.overflow = 'hidden';
                 },
                 expandEnter: function (el, done) {
                     var h = el.scrollHeight;
-                    var speed = 1000;
-                    var ms = Math.round((h / speed) * 1000);
-                    el.style.transition = 'height ' + ms + 'ms linear';
+                    var ms = Math.min(420, Math.max(220, Math.round(h * 0.45)));
+                    var finished = false;
+                    var timer;
+
+                    function finish() {
+                        if (finished) return;
+                        finished = true;
+                        el.removeEventListener('transitionend', onEnd);
+                        clearTimeout(timer);
+                        el.style.height = '';
+                        el.style.opacity = '';
+                        el.style.overflow = '';
+                        el.style.transition = '';
+                        done();
+                    }
+
+                    function onEnd(e) {
+                        if (e.propertyName === 'height' && e.target === el) finish();
+                    }
+
+                    timer = setTimeout(finish, ms + 80);
+                    el.addEventListener('transitionend', onEnd);
+                    el.style.transition = 'height ' + ms + 'ms cubic-bezier(0.22, 1, 0.36, 1), opacity ' + Math.round(ms * 0.75) + 'ms ease-out';
                     el.style.height = h + 'px';
-                    el.addEventListener('transitionend', function handler(e) {
-                        if (e.propertyName === 'height') {
-                            el.removeEventListener('transitionend', handler);
-                            el.style.height = '';
-                            el.style.overflow = '';
-                            el.style.transition = '';
-                            done();
-                        }
-                    });
+                    el.style.opacity = '1';
                 },
                 expandLeave: function (el, done) {
-                    var h = el.scrollHeight;
-                    var speed = 600;
-                    var ms = Math.round((h / speed) * 1000);
+                    var h = el.offsetHeight || el.scrollHeight;
+                    var ms = Math.min(320, Math.max(180, Math.round(h * 0.38)));
+                    var finished = false;
+                    var timer;
+
+                    function finish() {
+                        if (finished) return;
+                        finished = true;
+                        el.removeEventListener('transitionend', onEnd);
+                        clearTimeout(timer);
+                        el.style.transition = '';
+                        done();
+                    }
+
+                    function onEnd(e) {
+                        if (e.propertyName === 'height' && e.target === el) finish();
+                    }
+
                     el.style.height = h + 'px';
                     el.style.overflow = 'hidden';
-                    el.style.transition = 'height ' + ms + 'ms linear';
+                    el.style.opacity = '1';
+                    el.style.transition = 'none';
                     void el.offsetHeight;
+
+                    timer = setTimeout(finish, ms + 80);
+                    el.addEventListener('transitionend', onEnd);
+                    el.style.transition = 'height ' + ms + 'ms cubic-bezier(0.4, 0, 0.2, 1), opacity ' + Math.round(ms * 0.7) + 'ms ease-in';
                     el.style.height = '0';
-                    el.addEventListener('transitionend', function handler(e) {
-                        if (e.propertyName === 'height') {
-                            el.removeEventListener('transitionend', handler);
-                            el.style.transition = '';
-                            done();
-                        }
-                    });
+                    el.style.opacity = '0';
+                },
+                scrollToCard: function (cardEl, offset) {
+                    var scrollTop = window.pageYOffset || document.documentElement.scrollTop;
+                    var rect = cardEl.getBoundingClientRect();
+                    var startY = scrollTop;
+                    var diff = Math.max(0, scrollTop + rect.top - offset) - startY;
+                    if (Math.abs(diff) < 2) return;
+
+                    var duration = 420;
+                    var startTime = null;
+
+                    function ease(t) {
+                        return 1 - Math.pow(1 - t, 3);
+                    }
+
+                    function animate(time) {
+                        if (!startTime) startTime = time;
+                        var p = Math.min(1, (time - startTime) / duration);
+                        window.scrollTo(0, startY + diff * ease(p));
+                        if (p < 1) requestAnimationFrame(animate);
+                    }
+                    requestAnimationFrame(animate);
+                },
+                pauseField: function () {
+                    window.__profileFieldPaused = true;
+                    var self = this;
+                    clearTimeout(this.fieldPauseTimer);
+                    this.fieldPauseTimer = setTimeout(function () {
+                        window.__profileFieldPaused = false;
+                        self.fieldPauseTimer = null;
+                    }, 500);
                 },
                 toggleCard(card, event) {
+                    var btn = event && event.currentTarget;
+                    this.pauseField();
+
                     if (card === 'hobby') {
                         if (this.hobbyExpanded) {
                             var self = this;
@@ -605,80 +668,40 @@
                             setTimeout(function () {
                                 self.stopHobbyPhysics();
                                 self.hobbyExpanded = false;
-                            }, 350);
+                            }, 200);
                             return;
-                        } else {
-                            this.hobbyExpanded = true;
-                            var self = this;
-                            var btn = event && event.currentTarget;
-                            if (btn) {
-                                var cardEl = btn.closest('.v-card');
-                                if (cardEl) {
-                                    var sysBar = document.querySelector('main-system-bar');
-                                    var offset = sysBar ? 110 : 120;
-                                    this.$nextTick(function () {
-                                        var el = self.$el.querySelector('.hobby-card .v-card__text');
-                                        var speed = 600;
-                                        var expandMs = el ? Math.round((el.scrollHeight / speed) * 1000) : 0;
-                                        setTimeout(function () {
-                                            var rect = cardEl.getBoundingClientRect();
-                                            var scrollTop = window.pageYOffset || document.documentElement.scrollTop;
-                                            var targetY = Math.max(0, scrollTop + rect.top - offset);
-                                            var startY = scrollTop;
-                                            var diff = targetY - startY;
-                                            var duration = 1000;
-                                            var startTime = null;
-                                            function ease(t) { return 1 - Math.pow(1 - t, 3); }
-                                            function animate(time) {
-                                                if (!startTime) startTime = time;
-                                                var elapsed = time - startTime;
-                                                var p = Math.min(1, elapsed / duration);
-                                                window.scrollTo(0, startY + diff * ease(p));
-                                                if (p < 1) requestAnimationFrame(animate);
-                                            }
-                                            requestAnimationFrame(animate);
-                                        }, expandMs);
-                                        setTimeout(function () {
-                                            self.hobbyContentVisible = true;
-                                            self.$nextTick(self.initHobbyPhysics);
-                                        }, expandMs);
-                                    });
-                                }
-                            }
                         }
-                    } else {
-                        this[card + 'Expanded'] = !this[card + 'Expanded'];
-                    }
-                    if (card !== 'hobby' && this[card + 'Expanded']) {
+
+                        this.hobbyExpanded = true;
                         var self = this;
-                        this.$nextTick(function () {
-                            var btn = event && event.currentTarget;
-                            if (btn) {
-                                var cardEl = btn.closest('.v-card');
-                                if (cardEl) {
-                                    var sysBar = document.querySelector('main-system-bar');
-                                    var offset = sysBar ? 110 : 120;
-                                    setTimeout(function () {
-                                        var rect = cardEl.getBoundingClientRect();
-                                        var scrollTop = window.pageYOffset || document.documentElement.scrollTop;
-                                        var targetY = Math.max(0, scrollTop + rect.top - offset);
-                                        var startY = scrollTop;
-                                        var diff = targetY - startY;
-                                        var duration = 1000;
-                                        var startTime = null;
-                                        function ease(t) { return 1 - Math.pow(1 - t, 3); }
-                                        function animate(time) {
-                                            if (!startTime) startTime = time;
-                                            var elapsed = time - startTime;
-                                            var p = Math.min(1, elapsed / duration);
-                                            window.scrollTo(0, startY + diff * ease(p));
-                                            if (p < 1) requestAnimationFrame(animate);
-                                        }
-                                        requestAnimationFrame(animate);
-                                    }, 350);
-                                }
-                            }
-                        });
+                        var cardEl = btn && btn.closest('.v-card');
+                        if (cardEl) {
+                            var sysBar = document.querySelector('main-system-bar');
+                            var offset = sysBar ? 110 : 120;
+                            this.$nextTick(function () {
+                                var el = self.$el.querySelector('.hobby-card .v-card__text');
+                                var expandMs = el ? Math.min(420, Math.max(220, Math.round(el.scrollHeight * 0.45))) : 320;
+                                self.scrollToCard(cardEl, offset);
+                                setTimeout(function () {
+                                    self.hobbyContentVisible = true;
+                                    self.$nextTick(self.initHobbyPhysics);
+                                }, expandMs);
+                            });
+                        }
+                        return;
+                    }
+
+                    this[card + 'Expanded'] = !this[card + 'Expanded'];
+                    if (this[card + 'Expanded']) {
+                        var self = this;
+                        var cardEl = btn && btn.closest('.v-card');
+                        if (cardEl) {
+                            var sysBar = document.querySelector('main-system-bar');
+                            var offset = sysBar ? 110 : 120;
+                            this.$nextTick(function () {
+                                self.scrollToCard(cardEl, offset);
+                            });
+                        }
                     }
                 },
                 initHobbyPhysics() {
@@ -987,6 +1010,8 @@
             },
             beforeDestroy: function () {
                 this.stopHobbyPhysics();
+                clearTimeout(this.fieldPauseTimer);
+                window.__profileFieldPaused = false;
             }
         })
     </script>
@@ -1195,7 +1220,7 @@
 
             function animate(now) {
                 frameId = window.requestAnimationFrame(animate);
-                if (now - lastFrame < 33) return;
+                if (window.__profileFieldPaused || now - lastFrame < 33) return;
                 lastFrame = now;
                 draw(now * 0.001);
             }
