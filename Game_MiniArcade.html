@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="author" content="F U M">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-B89KY0993B"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { dataLayer.push(arguments); }
+        gtag('js', new Date());
+        gtag('config', 'G-B89KY0993B');
+    </script>
+
+    <link rel="icon" type="image/x-icon" href="Asset/Image/favicon.ico">
+    <link rel="apple-touch-icon" sizes="180x180" href="Asset/Image/Icon_1_2.png">
+    <link href="Asset/CSS/Common.css?v=1.5" rel="stylesheet" />
+    <link href="Asset/CSS/MiniArcade.css?v=1.0" rel="stylesheet" />
+
+    <title>Mini Arcade - Simple Games</title>
+    <meta name="description" content="Twenty-five tiny 2D games in one arcade - snake, 2048, breakout, tetris, checkman, reflex, memory, puzzles and more.">
+    <link rel="canonical" href="https://fum0000.github.io/FUM_WebSite/Game_MiniArcade.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="FUM Website">
+    <meta property="og:title" content="Mini Arcade - Simple Games">
+    <meta property="og:description" content="Twenty-five tiny 2D games in one arcade - snake, 2048, breakout, tetris, checkman, reflex, memory, puzzles and more.">
+    <meta property="og:url" content="https://fum0000.github.io/FUM_WebSite/Game_MiniArcade.html">
+    <meta property="og:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
+    <meta property="og:locale" content="en_US">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Mini Arcade - Simple Games">
+    <meta name="twitter:description" content="Twenty-five tiny 2D games in one arcade.">
+    <meta name="twitter:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
+    <meta name="robots" content="index, follow">
+</head>
+
+<body>
+    <canvas id="ArcadeBackdrop" aria-hidden="true"></canvas>
+    <h1 style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">Mini Arcade - Simple Games</h1>
+
+    <v-app id="App" class="arcade-app" v-cloak>
+        <template>
+            <main-system-bar :drawer="Drawer" @change-drawer="ChangeDrawer">Game > Mini Arcade</main-system-bar>
+
+            <v-main id="Main" class="arcade-main">
+                <!-- ============================ GAME SELECT ============================ -->
+                <div v-show="View === 'menu'" class="arcade-shell">
+                    <header class="hero">
+                        <div>
+                            <div class="hero-kicker">Simple game collection / シンプルゲーム集</div>
+                            <div class="hero-title">
+                                MINI<span class="slash">/</span><span class="outline">ARCADE</span>
+                                <span class="small">{{ Games.length }} TINY OBSESSIONS</span>
+                            </div>
+                            <p class="hero-sub">
+                                No downloads, no rules to learn. Just <strong>pick a tile</strong> and lose ten minutes
+                                in the most productive way possible. Best scores stay in this browser.
+                            </p>
+                        </div>
+                        <aside class="hero-side">
+                            <div class="hero-stat"><b>{{ Games.length }}</b><span>PLAYABLE GAMES</span></div>
+                            <div class="hero-stat"><b>{{ Categories.length - 1 }}</b><span>MOODS / CATEGORIES</span></div>
+                            <p class="hero-note">
+                                <em>ESC</em> escapes · <em>P</em> pauses · <em>R</em> restarts ·
+                                search with <em>/</em><br>
+                                Keyboard, mouse and touch all welcome.
+                            </p>
+                        </aside>
+                    </header>
+
+                    <div class="ticker" aria-hidden="true">
+                        <div class="ticker-track">
+                            <span v-for="n in 2" :key="n">
+                                <b>◆ INSERT CURIOSITY</b> &nbsp; SNAKE &nbsp;·&nbsp; 2048 &nbsp;·&nbsp; BRICKS &nbsp;·&nbsp; MEMORY &nbsp;·&nbsp; PUZZLES &nbsp;·&nbsp; REFLEX &nbsp;·&nbsp; WORDS &nbsp;
+                                <b>◆ NO COINS REQUIRED</b> &nbsp; ONE TAP TO LAUNCH &nbsp;·&nbsp; HIGH SCORES SAVED LOCALLY &nbsp;·&nbsp;
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="toolbar">
+                        <label class="search-box">
+                            <input ref="Search" v-model="Search" type="text" placeholder="FIND A GAME..." aria-label="Find a game">
+                            <span class="search-key">/</span>
+                        </label>
+                        <div class="chip-row">
+                            <button v-for="category in Categories" :key="category.name" class="chip count"
+                                :class="{ active: Category === category.name }" @click="Category = category.name">
+                                {{ category.name }}<span>{{ category.count }}</span>
+                            </button>
+                        </div>
+                        <div class="toolbar-spacer"></div>
+                        <button class="tool-action" @click="Shuffle">⚄ SURPRISE ME</button>
+                        <button class="tool-action" :class="{ on: SoundOn }" @click="ToggleSound">
+                            {{ SoundOn ? '♪ SOUND ON' : '× SOUND OFF' }}
+                        </button>
+                    </div>
+
+                    <div class="grid-wrap" @mousemove="OnGridMove">
+                        <div class="grid-spotlight"></div>
+                        <div class="game-grid">
+                            <button v-for="(game, index) in FilteredGames" :key="game.id" class="game-card"
+                                :style="CardStyle(game, index)" @click="Play(game.id)"
+                                @mousemove="OnCardMove" @mouseleave="OnCardLeave">
+                                <span v-if="game.badge" class="sticker">{{ game.badge }}</span>
+                                <span class="card-index">{{ PadNumber(index + 1) }}</span>
+                                <span class="card-icon">{{ game.icon }}</span>
+                                <span class="card-title">{{ game.title }}</span>
+                                <span class="card-short">{{ game.short }}</span>
+                                <span class="card-desc">{{ game.description }}</span>
+                                <span class="card-foot">
+                                    <span class="card-tag">{{ game.category }}</span>
+                                    <span class="card-best">BEST {{ GetBest(game.id) }}</span>
+                                    <span class="card-play">PLAY →</span>
+                                </span>
+                            </button>
+                        </div>
+                        <div v-if="!FilteredGames.length" class="empty-state">
+                            <b>NOTHING HERE, DETECTIVE</b>
+                            Try another word or category.
+                        </div>
+                    </div>
+
+                    <section class="classics">
+                        <div class="classics-head">
+                            <h2>The bigger siblings</h2>
+                            <span>Other full-size games on this site · opens in a new tab</span>
+                        </div>
+                        <div class="classics-track">
+                            <a v-for="item in Classics" :key="item.url" class="classic-card" :href="item.url" target="_blank"
+                                rel="noopener">
+                                <b>{{ item.title }}</b>
+                                <small>{{ item.description }}</small>
+                                <span class="classic-arrow">OPEN ↗</span>
+                            </a>
+                        </div>
+                    </section>
+                </div>
+
+                <!-- ============================== PLAY VIEW ============================== -->
+                <div v-show="View === 'game'" class="play-shell">
+                    <div class="play-top">
+                        <button class="back-btn" @click="Back">← ARCADE</button>
+                        <div class="play-heading">
+                            <h2>{{ Snapshot.title }}</h2>
+                            <span>{{ Snapshot.category }} / {{ Snapshot.controls }}</span>
+                        </div>
+                        <div class="hud">
+                            <div class="hud-item">
+                                <span class="hud-label">SCORE</span>
+                                <span class="hud-value" :style="{ '--hud-color': Accent }">{{ Snapshot.score }}</span>
+                            </div>
+                            <div v-if="Snapshot.hasTime" class="hud-item">
+                                <span class="hud-label">TIME</span>
+                                <span class="hud-value" :style="{ '--hud-color': Accent }">{{ Time(Snapshot.timeLeft) }}</span>
+                            </div>
+                            <div v-else-if="Snapshot.lives > 1" class="hud-item">
+                                <span class="hud-label">LIVES</span>
+                                <span class="hud-value" style="--hud-color: #FF7A90">{{ Snapshot.lives }}</span>
+                            </div>
+                            <div v-if="Snapshot.extra" class="hud-item">
+                                <span class="hud-label">{{ Snapshot.extra.label }}</span>
+                                <span class="hud-value" style="--hud-color: #FFE066">{{ Snapshot.extra.value }}</span>
+                            </div>
+                            <div class="hud-item">
+                                <span class="hud-label">BEST</span>
+                                <span class="hud-value" style="--hud-color: #9AA7C7">{{ Snapshot.best }}</span>
+                            </div>
+                        </div>
+                        <div class="icon-actions">
+                            <button class="icon-btn" title="Restart (R)" @click="Restart">↻</button>
+                            <button class="icon-btn" title="Pause (P)" @click="TogglePause">
+                                {{ Status === 'paused' ? '▶' : 'Ⅱ' }}
+                            </button>
+                            <button class="icon-btn" title="Toggle sound" :class="{ on: SoundOn }" @click="ToggleSound">
+                                {{ SoundOn ? '♪' : '×' }}
+                            </button>
+                            <button v-if="Current && Current.touch" class="icon-btn" title="Toggle touch pad"
+                                :class="{ on: ShowPad }" @click="ShowPad = !ShowPad">▦</button>
+                        </div>
+                    </div>
+
+                    <div class="stage-frame" :style="{ '--accent': Accent, '--accent-rgb': AccentRgb }">
+                        <canvas id="ArcadeCanvas" width="960" height="600" aria-label="Game area"></canvas>
+                        <span class="stage-corner tl"></span>
+                        <span class="stage-corner tr"></span>
+                        <span class="stage-corner bl"></span>
+                        <span class="stage-corner br"></span>
+
+                        <div v-if="Status !== 'playing' && Status !== 'menu'" class="stage-overlay"
+                            :style="{ '--accent': Accent, '--accent-rgb': AccentRgb }">
+                            <div class="overlay-panel">
+                                <span class="overlay-badge">{{ OverlayBadge }}</span>
+                                <h3 class="overlay-title">{{ OverlayTitle }}</h3>
+                                <p class="overlay-copy">{{ OverlayCopy }}</p>
+                                <div v-if="Status === 'over'" class="overlay-score">
+                                    <div><b>{{ Snapshot.score }}</b><span>YOUR SCORE</span></div>
+                                    <div><b>{{ Snapshot.best }}</b><span>BEST</span></div>
+                                </div>
+                                <div class="overlay-actions">
+                                    <button v-if="Status === 'ready'" class="btn-primary" @click="Start">START ▸</button>
+                                    <button v-else-if="Status === 'paused'" class="btn-primary" @click="Start">RESUME ▸</button>
+                                    <button v-else class="btn-primary" @click="Restart">RETRY ↻</button>
+                                    <button class="btn-ghost" @click="Back">BACK TO ARCADE</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="play-bottom">
+                        <div class="controls-hint">
+                            <b>HOW TO PLAY</b> &nbsp; {{ Snapshot.controls }}<br>
+                            <template v-if="Current && Current.noLetterShortcuts">
+                                ESC: arcade &nbsp;·&nbsp; P / R are typed as letters - use the buttons above
+                            </template>
+                            <template v-else>
+                                ESC: arcade &nbsp;·&nbsp; P: pause &nbsp;·&nbsp; R: restart
+                            </template>
+                        </div>
+                        <div v-if="Current && Current.touch" class="pad" :class="{ visible: ShowPad, 'pad-needed': ShowPad }">
+                            <div class="pad-dpad">
+                                <button class="pad-key up" :class="{ pressed: Pressed.up }"
+                                    @pointerdown.prevent="Pad('up', true)" @pointerup.prevent="Pad('up', false)"
+                                    @pointerleave="Pad('up', false)" @pointercancel="Pad('up', false)">↑</button>
+                                <button class="pad-key left" :class="{ pressed: Pressed.left }"
+                                    @pointerdown.prevent="Pad('left', true)" @pointerup.prevent="Pad('left', false)"
+                                    @pointerleave="Pad('left', false)" @pointercancel="Pad('left', false)">←</button>
+                                <span class="pad-key mid"></span>
+                                <button class="pad-key right" :class="{ pressed: Pressed.right }"
+                                    @pointerdown.prevent="Pad('right', true)" @pointerup.prevent="Pad('right', false)"
+                                    @pointerleave="Pad('right', false)" @pointercancel="Pad('right', false)">→</button>
+                                <button class="pad-key down" :class="{ pressed: Pressed.down }"
+                                    @pointerdown.prevent="Pad('down', true)" @pointerup.prevent="Pad('down', false)"
+                                    @pointerleave="Pad('down', false)" @pointercancel="Pad('down', false)">↓</button>
+                            </div>
+                            <button class="pad-action" :class="{ pressed: Pressed.a }"
+                                @pointerdown.prevent="Pad('a', true)" @pointerup.prevent="Pad('a', false)"
+                                @pointerleave="Pad('a', false)" @pointercancel="Pad('a', false)">A</button>
+                        </div>
+                    </div>
+                </div>
+            </v-main>
+
+            <main-navigation :drawer="Drawer" @change-drawer="ChangeDrawer"></main-navigation>
+            <main-footer></main-footer>
+        </template>
+    </v-app>
+
+    <script src="https://cdn.jsdelivr.net/npm/vue@2.7.16/dist/vue.js" integrity="sha384-smVS78N63G0uFpVH9bKdb+2YIW7Q9eFrle79imo+AWW6YLluQxAEK7kxLOt1bNex" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/vuetify@2.7.2/dist/vuetify.js" integrity="sha384-IufsRL4FQ+k4aWgxYvH6I1RoIrzL8Ynna+E/AavDQE9hD+UBZQLSTX2+7pPQWNsr" crossorigin="anonymous"></script>
+    <script src="https://code.jquery.com/jquery-3.3.1.js" integrity="sha384-fJU6sGmyn07b+uD1nMk7/iSb4yvaowcueiQhfVgQuD98rfva8mcr1eSvjchfpMrH" crossorigin="anonymous"></script>
+    <script src="Asset/Javascript/Common.js?v=1.05"></script>
+    <script src="Asset/Javascript/ArcadeCore.js?v=1.0"></script>
+    <script src="Asset/Javascript/MiniArcadeGames.js?v=1.0"></script>
+
+    <script>
+        new Vue({
+            el: '#App',
+            vuetify: new Vuetify(),
+            mixins: [window.Mixins_Common],
+            data() {
+                return {
+                    View: 'menu',
+                    Games: [],
+                    Search: '',
+                    Category: 'ALL',
+                    Snapshot: {},
+                    SoundOn: true,
+                    ShowPad: false,
+                    Pressed: {},
+                    Engine: null,
+                    StopBackdrop: null,
+                    Classics: [
+                        { title: 'Random Question', url: './Game_RandomQuestion.html', description: 'A configurable quiz from many categories.' },
+                        { title: 'Fruit Merge Dungeon', url: './Game_FruitMergeDungeon.html', description: 'Fruit merging meets a tiny RPG.' },
+                        { title: 'Type Infinity', url: './Game_TypeInfinity.html', description: 'Endless typing. One typo ends the run.' }
+                    ]
+                };
+            },
+            computed: {
+                Status() { return this.Snapshot.status || 'menu'; },
+                Categories() {
+                    const counts = {};
+                    this.Games.forEach((game) => { counts[game.category] = (counts[game.category] || 0) + 1; });
+                    const list = [{ name: 'ALL', count: this.Games.length }];
+                    Object.keys(counts).sort().forEach((name) => list.push({ name, count: counts[name] }));
+                    return list;
+                },
+                FilteredGames() {
+                    const query = this.Search.trim().toLowerCase();
+                    return this.Games.filter((game) => {
+                        if (this.Category !== 'ALL' && game.category !== this.Category) return false;
+                        if (!query) return true;
+                        return [game.title, game.short, game.description, game.category]
+                            .concat(game.tags || []).join(' ').toLowerCase().indexOf(query) >= 0;
+                    });
+                },
+                Current() {
+                    return this.Games.find((game) => game.id === this.Snapshot.id) || null;
+                },
+                Accent() { return this.Current ? this.Current.accent : '#7CFFCB'; },
+                AccentRgb() { return this.Current ? this.Current.accentRgb : '124,255,203'; },
+                OverlayBadge() {
+                    if (this.Status === 'ready') return 'READY / スタンバイ';
+                    if (this.Status === 'paused') return 'PAUSED / 一時停止';
+                    return 'GAME OVER / 結果';
+                },
+                OverlayTitle() {
+                    if (this.Status === 'ready') return this.Snapshot.title;
+                    if (this.Status === 'paused') return 'TAKE FIVE';
+                    return this.Snapshot.reason || 'GAME OVER';
+                },
+                OverlayCopy() {
+                    if (this.Status === 'ready') {
+                        return (this.Current ? this.Current.short + ' · ' : '') + this.Snapshot.controls;
+                    }
+                    if (this.Status === 'paused') return 'The game is waiting exactly where you left it.';
+                    return this.Snapshot.score >= this.Snapshot.best && this.Snapshot.score > 0
+                        ? 'New personal best. The browser remembers.' : 'One more run? You know you want to.';
+                }
+            },
+            methods: {
+                Play(id) {
+                    if (!this.Engine) return;
+                    this.Engine.start(id);
+                    this.View = 'game';
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                },
+                Back() {
+                    if (this.Engine) this.Engine.exit();
+                    this.View = 'menu';
+                },
+                Start() { if (this.Engine) this.Engine.play(); },
+                Restart() { if (this.Engine) this.Engine.restart(); },
+                TogglePause() { if (this.Engine) this.Engine.togglePause(); },
+                ToggleSound() {
+                    this.SoundOn = !this.SoundOn;
+                    if (this.Engine) this.Engine.setSound(this.SoundOn);
+                },
+                Shuffle() {
+                    const pool = this.FilteredGames.length ? this.FilteredGames : this.Games;
+                    if (!pool.length) return;
+                    this.Play(pool[Math.floor(Math.random() * pool.length)].id);
+                },
+                GetBest(id) {
+                    try { return parseInt(localStorage.getItem('miniArcade.best.' + id), 10) || 0; }
+                    catch (error) { return 0; }
+                },
+                CardStyle(game, index) {
+                    return {
+                        '--accent': game.accent,
+                        '--accent-rgb': game.accentRgb,
+                        animationDelay: (index * 0.026) + 's'
+                    };
+                },
+                PadNumber(number) { return String(number).padStart(2, '0'); },
+                OnCardMove(event) {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const px = (event.clientX - rect.left) / rect.width;
+                    const py = (event.clientY - rect.top) / rect.height;
+                    const el = event.currentTarget;
+                    el.style.setProperty('--cx', (px * 100).toFixed(1) + '%');
+                    el.style.setProperty('--cy', (py * 100).toFixed(1) + '%');
+                    el.style.setProperty('--ry', ((px - 0.5) * 9).toFixed(2) + 'deg');
+                    el.style.setProperty('--rx', ((0.5 - py) * 9).toFixed(2) + 'deg');
+                },
+                OnCardLeave(event) {
+                    event.currentTarget.style.setProperty('--rx', '0deg');
+                    event.currentTarget.style.setProperty('--ry', '0deg');
+                },
+                OnGridMove(event) {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    event.currentTarget.style.setProperty('--mx', (event.clientX - rect.left) + 'px');
+                    event.currentTarget.style.setProperty('--my', (event.clientY - rect.top) + 'px');
+                },
+                Pad(direction, down) {
+                    this.$set(this.Pressed, direction, down);
+                    if (this.Engine) this.Engine.pad(direction, down);
+                },
+                Time(seconds) {
+                    const total = Math.max(0, Math.floor(seconds));
+                    return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+                }
+            },
+            mounted() {
+                const vm = this;
+                this.Games = window.MiniArcade.games;
+                this.Engine = window.MiniArcade.create(document.getElementById('ArcadeCanvas'), {
+                    onState(snapshot) {
+                        vm.Snapshot = snapshot;
+                        if (snapshot.status === 'menu' && vm.View === 'game') vm.View = 'menu';
+                    }
+                });
+                this.SoundOn = this.Engine.soundOn;
+                this.ShowPad = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+                this.StopBackdrop = window.ArcadeCore.startBackdrop(document.getElementById('ArcadeBackdrop'));
+                window.addEventListener('keydown', (event) => {
+                    if (event.key === '/' && vm.View === 'menu' && document.activeElement.tagName !== 'INPUT') {
+                        event.preventDefault();
+                        if (vm.$refs.Search) vm.$refs.Search.focus();
+                    }
+                });
+                window.addEventListener('beforeunload', () => {
+                    if (vm.StopBackdrop) vm.StopBackdrop();
+                    if (vm.Engine) vm.Engine.destroy();
+                });
+            }
+        });
+    </script>
+</body>
+
+</html>

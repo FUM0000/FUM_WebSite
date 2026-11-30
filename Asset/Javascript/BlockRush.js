@@ -12,7 +12,7 @@
  *   2. 便利な関数 … ハイスコアの保存など、どこでも使う小道具
  *   3. ゲーム本体 … BlockRushGame クラス（ゲームの中身はぜんぶここ）
  *
- * ページ (Game_BlockRush.html) からは
+ * 呼び出し側からは
  *   new BlockRushGame(canvas, { onChange: ... })
  *   reset() / move() / drop() / pressDrop() / releaseDrop() / destroy()
  * が使われているので、これらの名前と使い方は変えないこと。
@@ -136,7 +136,7 @@ class BlockRushGame {
     }
 
     /* ----------------------------------------------------------------
-     * ページから使う操作（Game_BlockRush.html が呼んでいる）
+     * 呼び出し側から使う操作
      * ---------------------------------------------------------------- */
 
     // ゲームをはじめの状態にもどす
@@ -791,5 +791,5 @@ class BlockRushGame {
     }
 }
 
-// ページ (Game_BlockRush.html) から使えるようにする
+// 呼び出し側から使えるようにする
 globalThis.BlockRushGame = BlockRushGame;
