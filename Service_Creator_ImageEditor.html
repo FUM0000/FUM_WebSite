@@ -22,18 +22,18 @@
   <link href="Asset/CSS/Common.css?v=1.5" rel="stylesheet" />
 
   <title>Image Editor</title>
-  <meta name="description" content="Display, pan, zoom, crop and convert images to monochrome (RGB, R, G or B channel) in your browser.">
+  <meta name="description" content="Crop, rotate, posterize, convert to monochrome and copy images in your browser.">
   <link rel="canonical" href="https://fum0000.github.io/FUM_WebSite/Service_Creator_ImageEditor.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="FUM Website">
   <meta property="og:title" content="Image Editor">
-  <meta property="og:description" content="Display, pan, zoom, crop and convert images to monochrome (RGB, R, G or B channel) in your browser.">
+  <meta property="og:description" content="Crop, rotate, posterize, convert to monochrome and copy images in your browser.">
   <meta property="og:url" content="https://fum0000.github.io/FUM_WebSite/Service_Creator_ImageEditor.html">
   <meta property="og:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
   <meta property="og:locale" content="en_US">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="Image Editor">
-  <meta name="twitter:description" content="Display, pan, zoom, crop and convert images to monochrome (RGB, R, G or B channel) in your browser.">
+  <meta name="twitter:description" content="Crop, rotate, posterize, convert to monochrome and copy images in your browser.">
   <meta name="twitter:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
 
   <style>
@@ -97,6 +97,45 @@
     }
     .preview-inner {
       transform-origin: center center;
+      position: relative;
+    }
+    .compare-img {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: center;
+      user-select: none;
+      -webkit-user-drag: none;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .compare-divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: rgba(255, 200, 0, 0.95);
+      z-index: 3;
+      cursor: ew-resize;
+      pointer-events: auto;
+    }
+    .compare-handle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #ffc800;
+      color: #333;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
     }
     .shader-canvas {
       display: block;
@@ -297,13 +336,12 @@
                             </v-tooltip>
                             <v-tooltip bottom>
                               <template v-slot:activator="{ on, attrs }">
-                                <v-btn x-small icon v-bind="attrs" v-on="on"
-                                  @mousedown="showOriginalImage" @mouseup="hideOriginalImage" @mouseleave="hideOriginalImage"
-                                  @touchstart.prevent="showOriginalImage" @touchend.prevent="hideOriginalImage">
+                                <v-btn x-small icon :color="compareMode ? 'primary' : undefined"
+                                  :disabled="previewCollapsed" v-bind="attrs" v-on="on" @click="toggleCompare">
                                   <v-icon small>mdi-compare</v-icon>
                                 </v-btn>
                               </template>
-                              <span>Hold to show original</span>
+                              <span>Compare with original</span>
                             </v-tooltip>
                             <v-tooltip bottom>
                               <template v-slot:activator="{ on, attrs }">
@@ -332,8 +370,14 @@
                           @dragleave="dragOver = false"
                           @drop.prevent="onPreviewDrop">
                           <div ref="previewInner" class="preview-inner" :style="previewInnerStyle">
-                            <img ref="previewImg" :src="showOriginal ? originalImage : previewImage"
-                              :style="stdFilterStyle" class="preview-img" draggable="false" @load="measureContainer">
+                            <img ref="previewImg" :src="previewImage" :style="previewImgStyle" class="preview-img"
+                              draggable="false" @load="measureContainer">
+                            <img v-if="compareMode" class="compare-img" :src="originalImage"
+                              :style="compareImageStyle" draggable="false" alt="">
+                            <div v-if="compareMode" class="compare-divider" :style="{ left: comparePos + '%' }"
+                              @mousedown.stop.prevent="onCompareStart" @touchstart.stop.prevent="onCompareStart">
+                              <div class="compare-handle"><v-icon x-small>mdi-arrow-left-right</v-icon></div>
+                            </div>
                             <canvas ref="shaderCanvas" class="shader-canvas" style="display:none"></canvas>
                           </div>
                           <div class="crop-border" v-if="showCropBorder" :style="cropBorderStyle"></div>
@@ -475,6 +519,15 @@
                           <span class="ml-auto caption grey--text">{{ rotation.toFixed(1) }}&deg;</span>
                         </div>
 
+                        <div class="d-flex mb-2" style="gap: 6px;">
+                          <v-btn small outlined class="flex" :disabled="!imagePreview" @click="rotate90(-1)">
+                            <v-icon small left>mdi-rotate-left</v-icon>90&deg; Left
+                          </v-btn>
+                          <v-btn small outlined class="flex" :disabled="!imagePreview" @click="rotate90(1)">
+                            <v-icon small left>mdi-rotate-right</v-icon>90&deg; Right
+                          </v-btn>
+                        </div>
+
                         <div class="d-flex align-center">
                           <span class="slider-label-text">Angle</span>
                           <v-slider v-model="rotation" min="-45" max="45" step="0.1" hide-details thumb-label
@@ -510,6 +563,10 @@
                               <span class="slider-label-text">Saturation</span>
                               <v-slider v-model="saturation" min="-100" max="100" hide-details thumb-label class="flex-grow-1"></v-slider>
                             </div>
+                            <div class="d-flex align-center">
+                              <span class="slider-label-text">Hue</span>
+                              <v-slider v-model="hue" min="-180" max="180" hide-details thumb-label class="flex-grow-1"></v-slider>
+                            </div>
                           </div>
                         </template>
 
@@ -538,7 +595,22 @@
                             <span class="slider-label-text">Contrast</span>
                             <v-slider v-model="contrast" min="-100" max="100" hide-details thumb-label class="flex-grow-1"></v-slider>
                           </div>
+                          <v-switch class="mt-0" inset v-model="monoBinary" label="Binarize (2 colors)"></v-switch>
+                          <div class="d-flex align-center" v-if="monoBinary">
+                            <span class="slider-label-text">Threshold</span>
+                            <v-slider v-model="monoThreshold" min="0" max="100" hide-details thumb-label
+                              class="flex-grow-1"></v-slider>
+                          </div>
                           <v-switch class="mt-0" inset v-model="monoInvert" label="Invert (negative)"></v-switch>
+                        </template>
+
+                        <template v-if="selectedEffect === 'posterize'">
+                          <div class="d-flex align-center">
+                            <span class="slider-label-text">Levels</span>
+                            <v-slider v-model="posterizeLevels" min="2" max="16" step="1" hide-details thumb-label
+                              class="flex-grow-1"></v-slider>
+                          </div>
+                          <div class="effect-help">Reduce the number of colors in each channel.</div>
                         </template>
 
                         <template v-if="selectedEffect === 'glitch'">
@@ -575,11 +647,22 @@
 
                         <v-select v-model="format" :items="formats" label="Output format" dense hide-details class="mb-2"></v-select>
                         <v-slider v-if="format === 'image/jpeg'" v-model="quality" min="0" max="100" label="Quality" thumb-label></v-slider>
+                        <div class="d-flex align-center">
+                          <span class="slider-label-text">Corners</span>
+                          <v-slider v-model="cornerRadius" min="0" max="50" hide-details thumb-label
+                            class="flex-grow-1"></v-slider>
+                        </div>
 
                         <div class="caption grey--text mb-2">
                           {{ width }} &times; {{ height }} px &middot; {{ formatLabel }}<span v-if="selectedEffect === 'mono'"> &middot; {{ monoSourceLabel }}</span><br>
                           File: {{ outputFileName || 'untitled' }}.{{ format.split('/')[1] }}
                         </div>
+
+                        <v-btn text small block color="primary" class="mb-2"
+                          :disabled="!imagePreview || !outputFileName" @click="copyImage">
+                          <v-icon small left>mdi-content-copy</v-icon>Copy image (PNG)
+                        </v-btn>
+                        <div v-if="copyStatus" class="caption grey--text mb-2">{{ copyStatus }}</div>
 
                         <v-btn color="primary" block :disabled="!imagePreview || !outputFileName" @click="processImage">
                           <v-icon small left>mdi-download</v-icon>Save Image
@@ -621,8 +704,9 @@
           file: null,
           originalImage: null,
           previewImage: null,
-          showOriginal: false,
-          _savedView: null,
+          compareMode: false,
+          comparePos: 50,
+          compareDragging: false,
           width: 1024,
           height: 1024,
           maintainAspectRatio: true,
@@ -667,8 +751,11 @@
           brightness: 0,
           contrast: 0,
           saturation: 0,
+          hue: 0,
           monoSource: 'luminance',
           monoInvert: false,
+          monoBinary: false,
+          monoThreshold: 50,
           monoSources: [
             {
               text: 'RGB (Luminance)',
@@ -687,6 +774,9 @@
           blurIntensity: 0,
           mosaicIntensity: 0,
           mosaicSize: 16,
+          posterizeLevels: 4,
+          cornerRadius: 0,
+          copyStatus: '',
           format: 'image/png',
           formats: [
             { text: 'PNG', value: 'image/png' },
@@ -700,6 +790,7 @@
             { text: 'None', value: 'none' },
             { text: 'Color Adjust', value: 'color' },
             { text: 'Monochrome', value: 'mono' },
+            { text: 'Posterize', value: 'posterize' },
             { text: 'Glitch', value: 'glitch' },
             { text: 'Noise', value: 'noise' },
             { text: 'Edge', value: 'edge' },
@@ -765,12 +856,25 @@
           return this.enableShader && this.threeReady;
         },
         stdFilterStyle: function () {
-          if (this.showOriginal || this.useThreePreview || this.selectedEffect !== 'color') return {};
+          if (this.useThreePreview || this.selectedEffect !== 'color') return {};
           return {
             filter: 'brightness(' + (100 + this.brightness) + '%) ' +
               'contrast(' + (100 + this.contrast) + '%) ' +
-              'saturate(' + (100 + this.saturation) + '%)'
+              'saturate(' + (100 + this.saturation) + '%) ' +
+              'hue-rotate(' + this.hue + 'deg)'
           };
+        },
+        previewImgStyle: function () {
+          var style = Object.assign({}, this.stdFilterStyle);
+          if (this.cornerRadius) style.borderRadius = this.cornerRadius + '%';
+          return style;
+        },
+        compareImageStyle: function () {
+          var style = {
+            clipPath: 'inset(0 ' + (100 - this.comparePos) + '% 0 0)'
+          };
+          if (this.cornerRadius) style.borderRadius = this.cornerRadius + '%';
+          return style;
         },
         // Numeric mode sent to the shader / canvas renderer.
         monoModeValue: function () {
@@ -796,12 +900,12 @@
         },
         hasEffects: function () {
           return this.selectedEffect !== 'none' || !!this.brightness || !!this.contrast ||
-            !!this.saturation || this.monoSource !== 'luminance' || this.monoInvert ||
-            !!this.glitchIntensity || !!this.noiseIntensity || !!this.edgeIntensity ||
-            !!this.blurIntensity || !!this.mosaicIntensity;
+            !!this.saturation || !!this.hue || this.monoSource !== 'luminance' ||
+            this.monoInvert || this.monoBinary || !!this.glitchIntensity ||
+            !!this.noiseIntensity || !!this.edgeIntensity || !!this.blurIntensity ||
+            !!this.mosaicIntensity || this.posterizeLevels !== 4;
         },
         previewInnerStyle: function () {
-          if (this.showOriginal) return {};
           var rotate = this.rotation ? ' rotate(' + this.rotation + 'deg)' : '';
           return {
             transform: 'translate(' + this.panX + 'px,' + this.panY + 'px) scale(' +
@@ -900,8 +1004,11 @@
         brightness: function () { this._onAdjustmentChange(); },
         contrast: function () { this._onAdjustmentChange(); },
         saturation: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
+        hue: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
         monoSource: function () { this._onAdjustmentChange(); },
         monoInvert: function () { this._onAdjustmentChange(); },
+        monoBinary: function () { this._onAdjustmentChange(); },
+        monoThreshold: function () { this._onAdjustmentChange(); },
         previewCollapsed: function (v) {
           var self = this;
           this.$nextTick(function () {
@@ -920,6 +1027,7 @@
         blurIntensity: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
         mosaicIntensity: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
         mosaicSize: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
+        posterizeLevels: function () { this._onAdjustmentChange(); },
         selectedEffect: function (v) {
           this.glitchIntensity = 0;
           this.noiseIntensity = 0;
@@ -966,6 +1074,7 @@
       beforeDestroy: function () {
         if (this._animId) cancelAnimationFrame(this._animId);
         window.removeEventListener('resize', this.onResize);
+        this._stopCompareDrag();
         if (this._renderer) this._renderer.dispose();
       },
 
@@ -1046,8 +1155,12 @@
           this.brightness = 0;
           this.contrast = 0;
           this.saturation = 0;
+          this.hue = 0;
           this.monoSource = 'luminance';
           this.monoInvert = false;
+          this.monoBinary = false;
+          this.monoThreshold = 50;
+          this.posterizeLevels = 4;
           this.glitchIntensity = 0;
           this.noiseIntensity = 0;
           this.edgeIntensity = 0;
@@ -1057,23 +1170,94 @@
           this._refreshPreview();
         },
 
-        showOriginalImage: function () {
-          if (this.showOriginal) return;
-          this._savedView = { zoom: this.zoom, panX: this.panX, panY: this.panY };
-          this.showOriginal = true;
-          this.zoom = 1; this.panX = 0; this.panY = 0;
-          this._syncShaderUniforms();
+        rotate90: function (dir) {
+          if (!this.originalImage) return;
+          var self = this;
+          var img = new Image();
+          img.onload = function () {
+            var base = self.rotation ? self._rotateCanvas(img, self.rotation) : img;
+            var w = base.naturalWidth || base.width;
+            var h = base.naturalHeight || base.height;
+            var c = document.createElement('canvas');
+            c.width = h;
+            c.height = w;
+            var ctx = c.getContext('2d');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.translate(h / 2, w / 2);
+            ctx.rotate(dir * Math.PI / 2);
+            ctx.drawImage(base, -w / 2, -h / 2, w, h);
+
+            var dataUrl = c.toDataURL(self.format, self.quality / 100);
+            self.originalImage = dataUrl;
+            self.previewImage = dataUrl;
+            self.imagePreview = dataUrl;
+            self.width = c.width;
+            self.height = c.height;
+            self.sourceWidth = c.width;
+            self.sourceHeight = c.height;
+            self.originalAspectRatio = c.width / c.height;
+            self.rotation = 0;
+            self.zoom = 1;
+            self.panX = 0;
+            self.panY = 0;
+            self.cropAspect = 'original';
+            self.comparePos = 50;
+            self._refreshPreview();
+            if (self.threeReady) self._loadTexture(dataUrl);
+          };
+          img.src = this.originalImage;
         },
-        hideOriginalImage: function () {
-          if (!this.showOriginal) return;
-          this.showOriginal = false;
-          if (this._savedView) {
-            this.zoom = this._savedView.zoom;
-            this.panX = this._savedView.panX;
-            this.panY = this._savedView.panY;
-            this._savedView = null;
+
+        // ========================
+        //  COMPARE SLIDER
+        // ========================
+
+        toggleCompare: function () {
+          if (!this.imagePreview) return;
+          this.compareMode = !this.compareMode;
+          if (this.compareMode) {
+            this.comparePos = 50;
+            this.zoom = 1;
+            this.panX = 0;
+            this.panY = 0;
+          } else {
+            this._stopCompareDrag();
           }
-          this._syncShaderUniforms();
+        },
+
+        onCompareStart: function (e) {
+          this.compareDragging = true;
+          this.updateComparePos(e.clientX);
+          window.addEventListener('mousemove', this._onCompareMove);
+          window.addEventListener('mouseup', this._onCompareEnd);
+          window.addEventListener('touchmove', this._onCompareMove);
+          window.addEventListener('touchend', this._onCompareEnd);
+        },
+
+        _onCompareMove: function (e) {
+          if (!this.compareDragging) return;
+          var x = (e.clientX !== undefined) ? e.clientX :
+            (e.touches && e.touches[0] ? e.touches[0].clientX : undefined);
+          if (x !== undefined) this.updateComparePos(x);
+        },
+
+        _onCompareEnd: function () { this._stopCompareDrag(); },
+
+        _stopCompareDrag: function () {
+          this.compareDragging = false;
+          window.removeEventListener('mousemove', this._onCompareMove);
+          window.removeEventListener('mouseup', this._onCompareEnd);
+          window.removeEventListener('touchmove', this._onCompareMove);
+          window.removeEventListener('touchend', this._onCompareEnd);
+        },
+
+        updateComparePos: function (clientX) {
+          var img = this.$refs.previewImg;
+          if (!img) return;
+          var rect = img.getBoundingClientRect();
+          if (!rect.width) return;
+          this.comparePos = Math.max(0, Math.min(100, (clientX - rect.left) / rect.width * 100));
         },
 
         // ========================
@@ -1081,7 +1265,7 @@
         // ========================
 
         onZoom: function (e) {
-          if (!this.imagePreview || this.showOriginal) return;
+          if (!this.imagePreview || this.compareMode) return;
           var d = e.deltaY > 0 ? -0.1 : 0.1;
           this.zoom = Math.max(1, Math.min(10, this.zoom + d));
         },
@@ -1283,8 +1467,12 @@
               uBrightness: { value: 0 },
               uContrast: { value: 1 },
               uSaturation: { value: 1 },
+              uHue: { value: 0 },
               uMonoMode: { value: 0 },
               uMonoInvert: { value: 0 },
+              uMonoBinary: { value: 0 },
+              uMonoThreshold: { value: 0.5 },
+              uPosterizeLevels: { value: 0 },
               uGlitchIntensity: { value: 0 },
               uGlitchFrequency: { value: 0.5 },
               uNoiseIntensity: { value: 0 },
@@ -1304,19 +1492,22 @@
             var frag = [
               'precision highp float;',
               'uniform sampler2D tDiffuse;',
-              'uniform float uBrightness,uContrast,uSaturation,uMonoMode,uMonoInvert,uShowOriginal;',
+              'uniform float uBrightness,uContrast,uSaturation,uHue,uMonoMode,uMonoInvert,uMonoBinary,uMonoThreshold,uPosterizeLevels,uShowOriginal;',
               'uniform float uGlitchIntensity,uGlitchFrequency,uNoiseIntensity;',
               'uniform float uEdgeIntensity,uBlurIntensity,uMosaicIntensity,uMosaicSize;',
               'uniform vec2 uResolution;',
               'varying vec2 vUv;',
               'float r2(vec2 n){return fract(sin(dot(n,vec2(12.9898,78.233)))*43758.5453);}',
               'float lum(vec3 c){return dot(c,vec3(0.299,0.587,0.114));}',
+              'vec3 hueRotate(vec3 c,float a){vec3 k=vec3(0.577350269);float cs=cos(a),sn=sin(a);',
+              'return c*cs+cross(k,c)*sn+k*dot(k,c)*(1.0-cs);}',
               'void main(){',
               'vec2 uv=vUv;vec4 col=texture2D(tDiffuse,uv);',
               'if(uShowOriginal>0.5){gl_FragColor=col;return;}',
               'vec3 c=col.rgb;c+=uBrightness;',
               'c=(c-0.5)*uContrast+0.5;',
               'float l=lum(c);c=mix(vec3(l),c,uSaturation);',
+              'if(abs(uHue)>0.01)c=hueRotate(c,radians(uHue));',
 
               // Monochrome: RGB luminance / average / single channel
               'if(uMonoMode>0.5){',
@@ -1326,8 +1517,16 @@
               'else if(uMonoMode<3.5)m=c.r;',
               'else if(uMonoMode<4.5)m=c.g;',
               'else m=c.b;',
+              'm=clamp(m,0.0,1.0);',
+              'if(uMonoBinary>0.5)m=step(uMonoThreshold,m);',
               'if(uMonoInvert>0.5)m=1.0-m;',
-              'c=vec3(clamp(m,0.0,1.0));',
+              'c=vec3(m);',
+              '}',
+
+              // Posterize (reduce levels per channel)
+              'if(uPosterizeLevels>1.5){',
+              'float levels=uPosterizeLevels-1.0;',
+              'c=floor(c*levels+0.5)/levels;',
               '}',
 
               // Glitch (static)
@@ -1458,7 +1657,8 @@
         _onAdjustmentChange: function () {
           this._syncShaderUniforms();
           this.requestShaderRender();
-          if (this.selectedEffect === 'mono' && !this.useThreePreview) this._refreshPreview();
+          if ((this.selectedEffect === 'mono' || this.selectedEffect === 'posterize') &&
+            !this.useThreePreview) this._refreshPreview();
         },
 
         measureContainer: function () {
@@ -1529,6 +1729,7 @@
             // Monochrome is baked into the preview canvas. Color Adjust stays
             // as a CSS filter on the <img> so slider changes feel instant.
             if (self.selectedEffect === 'mono') self._applyMonoFilter(ctx);
+            else if (self.selectedEffect === 'posterize') self._applyPosterize(ctx);
             self.previewImage = c.toDataURL(self.format, self.quality / 100);
             self.measureContainer();
           };
@@ -1536,7 +1737,7 @@
         },
 
         _applyCssFilters: function (ctx) {
-          if (this.showOriginal || this.selectedEffect !== 'color') return;
+          if (this.selectedEffect !== 'color') return;
           var temp = document.createElement('canvas');
           temp.width = ctx.canvas.width;
           temp.height = ctx.canvas.height;
@@ -1544,20 +1745,21 @@
           tc.drawImage(ctx.canvas, 0, 0);
           ctx.filter = 'brightness(' + (100 + this.brightness) + '%) ' +
             'contrast(' + (100 + this.contrast) + '%) ' +
-            'saturate(' + (100 + this.saturation) + '%)';
+            'saturate(' + (100 + this.saturation) + '%) ' +
+            'hue-rotate(' + this.hue + 'deg)';
           ctx.drawImage(temp, 0, 0);
           ctx.filter = 'none';
         },
 
         // Canvas fallback for Monochrome mode (matches the shader maths).
         _applyMonoFilter: function (ctx) {
-          if (this.showOriginal) return;
           var d = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
           var pix = d.data;
           var b = this.brightness / 100;
           var c = 1 + this.contrast / 100;
           var mode = this.monoModeValue;
           var invert = this.monoInvert;
+          var threshold = this.monoThreshold / 100;
 
           for (var i = 0; i < pix.length; i += 4) {
             var r = (pix[i] / 255 + b - 0.5) * c + 0.5;
@@ -1572,11 +1774,27 @@
             else v = bl;
 
             v = Math.max(0, Math.min(1, v));
+            if (this.monoBinary) v = v >= threshold ? 1 : 0;
             if (invert) v = 1 - v;
             var gray = Math.round(v * 255);
             pix[i] = gray;
             pix[i + 1] = gray;
             pix[i + 2] = gray;
+          }
+          ctx.putImageData(d, 0, 0);
+        },
+
+        // Canvas fallback for Posterize mode.
+        _applyPosterize: function (ctx) {
+          var levels = this.posterizeLevels;
+          if (levels < 2) return;
+          var d = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+          var pix = d.data;
+          var step = 255 / (levels - 1);
+          for (var i = 0; i < pix.length; i += 4) {
+            pix[i] = Math.round(Math.round(pix[i] / step) * step);
+            pix[i + 1] = Math.round(Math.round(pix[i + 1] / step) * step);
+            pix[i + 2] = Math.round(Math.round(pix[i + 2] / step) * step);
           }
           ctx.putImageData(d, 0, 0);
         },
@@ -1608,19 +1826,23 @@
           if (!this._material) return;
           var u = this._material.uniforms;
           var adjust = this.selectedEffect === 'color' || this.selectedEffect === 'mono';
-          u.uBrightness.value = (this.showOriginal || !adjust) ? 0 : this.brightness / 100;
-          u.uContrast.value = (this.showOriginal || !adjust) ? 1 : 1 + this.contrast / 100;
-          u.uSaturation.value = (this.showOriginal || this.selectedEffect !== 'color') ? 1 : 1 + this.saturation / 100;
-          u.uMonoMode.value = (this.showOriginal || this.selectedEffect !== 'mono') ? 0 : this.monoModeValue;
-          u.uMonoInvert.value = (this.showOriginal || this.selectedEffect !== 'mono') ? 0 : (this.monoInvert ? 1 : 0);
-          u.uGlitchIntensity.value = this.showOriginal ? 0 : this.glitchIntensity;
-          u.uGlitchFrequency.value = this.showOriginal ? 0.5 : this.glitchFrequency;
-          u.uNoiseIntensity.value = this.showOriginal ? 0 : this.noiseIntensity;
-          u.uEdgeIntensity.value = this.showOriginal ? 0 : this.edgeIntensity;
-          u.uBlurIntensity.value = this.showOriginal ? 0 : this.blurIntensity;
-          u.uMosaicIntensity.value = this.showOriginal ? 0 : this.mosaicIntensity;
-          u.uMosaicSize.value = this.showOriginal ? 16 : this.mosaicSize;
-          u.uShowOriginal.value = this.showOriginal ? 1 : 0;
+          u.uBrightness.value = adjust ? this.brightness / 100 : 0;
+          u.uContrast.value = adjust ? 1 + this.contrast / 100 : 1;
+          u.uSaturation.value = this.selectedEffect === 'color' ? 1 + this.saturation / 100 : 1;
+          u.uHue.value = this.selectedEffect === 'color' ? this.hue : 0;
+          u.uMonoMode.value = this.selectedEffect === 'mono' ? this.monoModeValue : 0;
+          u.uMonoInvert.value = this.selectedEffect === 'mono' && this.monoInvert ? 1 : 0;
+          u.uMonoBinary.value = this.selectedEffect === 'mono' && this.monoBinary ? 1 : 0;
+          u.uMonoThreshold.value = this.monoThreshold / 100;
+          u.uPosterizeLevels.value = this.selectedEffect === 'posterize' ? this.posterizeLevels : 0;
+          u.uGlitchIntensity.value = this.glitchIntensity;
+          u.uGlitchFrequency.value = this.glitchFrequency;
+          u.uNoiseIntensity.value = this.noiseIntensity;
+          u.uEdgeIntensity.value = this.edgeIntensity;
+          u.uBlurIntensity.value = this.blurIntensity;
+          u.uMosaicIntensity.value = this.mosaicIntensity;
+          u.uMosaicSize.value = this.mosaicSize;
+          u.uShowOriginal.value = 0;
         },
 
         // ========================
@@ -1661,11 +1883,20 @@
         // ========================
 
         processImage: function () {
-          if (this.useThreePreview) this._saveShader();
-          else this._saveStandard();
+          this._exportDataUrl(this._download);
         },
 
-        _saveStandard: function () {
+        copyImage: function () {
+          this.copyStatus = '';
+          this._exportDataUrl(this._copyToClipboard);
+        },
+
+        _exportDataUrl: function (callback) {
+          if (this.useThreePreview) this._renderExportShader(callback);
+          else this._renderExportStandard(callback);
+        },
+
+        _renderExportStandard: function (callback) {
           var self = this;
           var c = document.createElement('canvas');
           var ctx = c.getContext('2d');
@@ -1675,16 +1906,18 @@
             c.height = self.height;
             ctx.drawImage(img, 0, 0, self.width, self.height);
             if (self.selectedEffect === 'mono') self._applyMonoFilter(ctx);
+            else if (self.selectedEffect === 'posterize') self._applyPosterize(ctx);
             else self._applyCssFilters(ctx);
             var out = self._rotateCanvas(c, self.rotation);
-            self._download(out.toDataURL(self.format, self.quality / 100));
+            self._applyCornerMask(out);
+            callback.call(self, out.toDataURL(self.format, self.quality / 100));
           };
           img.src = this.originalImage;
         },
 
-        _saveShader: function () {
+        _renderExportShader: function (callback) {
           var self = this;
-          if (!self.threeReady) { self._saveStandard(); return; }
+          if (!self.threeReady) { self._renderExportStandard(callback); return; }
           var curW = self._renderer.domElement.width;
           var curH = self._renderer.domElement.height;
           self._syncShaderUniforms();
@@ -1692,10 +1925,35 @@
           self._renderer.setSize(self.width, self.height, false);
           self._renderer.render(self._scene, self._camera);
           var out = self.rotation ? self._rotateCanvas(self._renderer.domElement, self.rotation) : self._renderer.domElement;
+          self._applyCornerMask(out);
           var data = out.toDataURL(self.format, self.quality / 100);
           self._renderer.setSize(curW, curH, false);
           self._refreshPreview();
-          self._download(data);
+          callback.call(self, data);
+        },
+
+        _applyCornerMask: function (canvas) {
+          if (!this.cornerRadius) return;
+          var ctx = canvas.getContext('2d');
+          var w = canvas.width;
+          var h = canvas.height;
+          var r = Math.min(w, h) * this.cornerRadius / 100;
+          if (r <= 0) return;
+          ctx.save();
+          ctx.globalCompositeOperation = 'destination-in';
+          ctx.beginPath();
+          ctx.moveTo(r, 0);
+          ctx.lineTo(w - r, 0);
+          ctx.arcTo(w, 0, w, r, r);
+          ctx.lineTo(w, h - r);
+          ctx.arcTo(w, h, w - r, h, r);
+          ctx.lineTo(r, h);
+          ctx.arcTo(0, h, 0, h - r, r);
+          ctx.lineTo(0, r);
+          ctx.arcTo(0, 0, r, 0, r);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
         },
 
         _download: function (dataUrl) {
@@ -1703,6 +1961,24 @@
           link.download = this.outputFileName + '.' + this.format.split('/')[1];
           link.href = dataUrl;
           link.click();
+        },
+
+        _copyToClipboard: function (dataUrl) {
+          var self = this;
+          try {
+            if (!navigator.clipboard || !window.ClipboardItem) throw new Error('Clipboard image copy is unavailable');
+            var base64 = dataUrl.split(',')[1];
+            var binary = atob(base64);
+            var bytes = new Uint8Array(binary.length);
+            for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            var blob = new Blob([bytes], { type: 'image/png' });
+            navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+              .then(function () { self.copyStatus = 'Copied to clipboard (PNG).'; })
+              .catch(function () { self.copyStatus = 'Copy failed. Use Save Image instead.'; });
+          } catch (e) {
+            this.copyStatus = 'Copy unavailable. Use Save Image instead.';
+          }
+          setTimeout(function () { self.copyStatus = ''; }, 3000);
         },
 
         // ========================
