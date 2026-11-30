@@ -22,26 +22,27 @@
   <link href="Asset/CSS/Common.css?v=1.5" rel="stylesheet" />
 
   <title>Image Editor</title>
-  <meta name="description" content="Display, pan, zoom and crop images in your browser.">
+  <meta name="description" content="Display, pan, zoom, crop and convert images to monochrome (RGB, R, G or B channel) in your browser.">
   <link rel="canonical" href="https://fum0000.github.io/FUM_WebSite/Service_Creator_ImageEditor.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="FUM Website">
   <meta property="og:title" content="Image Editor">
-  <meta property="og:description" content="Display, pan, zoom and crop images in your browser.">
+  <meta property="og:description" content="Display, pan, zoom, crop and convert images to monochrome (RGB, R, G or B channel) in your browser.">
   <meta property="og:url" content="https://fum0000.github.io/FUM_WebSite/Service_Creator_ImageEditor.html">
   <meta property="og:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
   <meta property="og:locale" content="en_US">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="Image Editor">
-  <meta name="twitter:description" content="Display, pan, zoom and crop images in your browser.">
+  <meta name="twitter:description" content="Display, pan, zoom, crop and convert images to monochrome (RGB, R, G or B channel) in your browser.">
   <meta name="twitter:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
 
   <style>
     .edit-layout {
       display: flex;
       flex-direction: column;
-height: calc(100vh - 120px);
+      height: calc(100vh - 120px);
       height: calc(100dvh - 120px);
+      min-height: 420px;
     }
     .preview-section {
       flex-shrink: 0;
@@ -177,10 +178,80 @@ height: calc(100vh - 120px);
       color: inherit;
     }
 
+    /* --- One tool at a time --- */
+    .tool-tabs { display: flex; }
+    .tool-tabs .v-btn-toggle { flex-wrap: wrap; }
+    .tool-tabs .v-btn { text-transform: none; }
+    .tool-tabs .tool-icon { margin-right: 5px; }
+    .section-card { padding: 0 !important; }
+    .section-card > .v-card__text { padding: 10px 12px !important; }
+    .section-subtitle {
+      font-size: 11px;
+      font-weight: 400;
+      letter-spacing: 0;
+      text-transform: none;
+      color: rgba(0, 0, 0, 0.54);
+      margin-left: 6px;
+    }
+    .preview-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      margin-bottom: 6px;
+    }
+    .preview-meta {
+      font-size: 11px;
+      color: rgba(0, 0, 0, 0.6);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .preview-drop-active {
+      outline: 2px dashed #1976d2;
+      outline-offset: -4px;
+    }
+    .preview-placeholder {
+      min-height: 160px;
+      border: 2px dashed rgba(128, 128, 128, 0.4);
+      border-radius: 4px;
+      background: rgba(17, 17, 17, 0.04);
+      color: rgba(0, 0, 0, 0.54);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 13px;
+      padding: 16px;
+    }
+    .effect-help {
+      font-size: 11px;
+      line-height: 1.5;
+      color: rgba(0, 0, 0, 0.6);
+      margin-bottom: 8px;
+    }
+    .channel-swatch {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 1px solid rgba(0, 0, 0, 0.25);
+      flex-shrink: 0;
+    }
+
     @media (max-width: 600px) {
       .preview-wrap { max-height: 180px; }
       .preview-img { max-height: 180px; }
       .edit-scroll { padding-bottom: 80px; }
+      .slider-label-text { width: 82px; min-width: 82px; font-size: 12px; }
+      .preview-placeholder { min-height: 120px; }
+      .tool-tabs .tool-label { display: none; }
+      .tool-tabs .tool-icon { margin-right: 0; }
+      .tool-tabs .v-btn { min-width: 44px; padding: 0 8px; }
     }
   </style>
     <meta name="robots" content="index, follow">
@@ -204,14 +275,51 @@ height: calc(100vh - 120px);
                 <div class="edit-layout">
 
                   <!-- ===== PREVIEW SECTION (sticky top) ===== -->
-                  <div class="preview-section mb-2" v-if="imagePreview">
+                  <div class="preview-section mb-2">
                     <v-card>
                       <v-card-text class="py-2 px-3">
 
-                        <div v-if="imagePreview"
+                        <div class="preview-toolbar">
+                          <div class="preview-meta">
+                            <v-icon x-small>mdi-information-outline</v-icon>
+                            <span v-if="imagePreview">{{ width }} &times; {{ height }} px</span>
+                            <span v-else>Choose an image to begin</span>
+                          </div>
+                          <div class="d-flex align-center" v-if="imagePreview">
+                            <v-tooltip bottom>
+                              <template v-slot:activator="{ on, attrs }">
+                                <v-btn x-small icon :disabled="previewCollapsed || (zoom === 1 && !panX && !panY)"
+                                  v-bind="attrs" v-on="on" @click="resetView">
+                                  <v-icon small>mdi-restore</v-icon>
+                                </v-btn>
+                              </template>
+                              <span>Reset zoom &amp; pan</span>
+                            </v-tooltip>
+                            <v-tooltip bottom>
+                              <template v-slot:activator="{ on, attrs }">
+                                <v-btn x-small icon v-bind="attrs" v-on="on"
+                                  @mousedown="showOriginalImage" @mouseup="hideOriginalImage" @mouseleave="hideOriginalImage"
+                                  @touchstart.prevent="showOriginalImage" @touchend.prevent="hideOriginalImage">
+                                  <v-icon small>mdi-compare</v-icon>
+                                </v-btn>
+                              </template>
+                              <span>Hold to show original</span>
+                            </v-tooltip>
+                            <v-tooltip bottom>
+                              <template v-slot:activator="{ on, attrs }">
+                                <v-btn x-small icon v-bind="attrs" v-on="on" @click="previewCollapsed = !previewCollapsed">
+                                  <v-icon small>{{ previewCollapsed ? 'mdi-eye' : 'mdi-eye-off' }}</v-icon>
+                                </v-btn>
+                              </template>
+                              <span>{{ previewCollapsed ? 'Show preview' : 'Hide preview' }}</span>
+                            </v-tooltip>
+                          </div>
+                        </div>
+
+                        <div v-if="imagePreview && !previewCollapsed"
                           class="preview-wrap"
                           ref="previewWrap"
-                          :class="{ dragging: dragging }"
+                          :class="{ dragging: dragging, 'preview-drop-active': dragOver }"
                           @wheel.prevent="onZoom"
                           @mousedown="onDragStart"
                           @mousemove="onDragMove"
@@ -219,7 +327,10 @@ height: calc(100vh - 120px);
                           @mouseleave="onDragEnd"
                           @touchstart.prevent="onTouchStart"
                           @touchmove.prevent="onTouchMove"
-                          @touchend="onTouchEnd">
+                          @touchend="onTouchEnd"
+                          @dragover.prevent="dragOver = true"
+                          @dragleave="dragOver = false"
+                          @drop.prevent="onPreviewDrop">
                           <div ref="previewInner" class="preview-inner" :style="previewInnerStyle">
                             <img ref="previewImg" :src="showOriginal ? originalImage : previewImage"
                               :style="stdFilterStyle" class="preview-img" draggable="false" @load="measureContainer">
@@ -229,11 +340,14 @@ height: calc(100vh - 120px);
                           <div class="zoom-badge" v-if="zoom !== 1">{{ Math.round(zoom * 100) }}%</div>
                         </div>
 
-                        <v-btn v-if="imagePreview" block text color="primary" class="mt-1 mb-0"
-                          @mousedown="showOriginalImage" @mouseup="hideOriginalImage" @mouseleave="hideOriginalImage"
-                          @touchstart.prevent="showOriginalImage" @touchend.prevent="hideOriginalImage">
-                          Hold to show original
-                        </v-btn>
+                        <div v-else-if="!imagePreview" class="preview-placeholder"
+                          :class="{ 'preview-drop-active': dragOver }"
+                          @dragover.prevent="dragOver = true"
+                          @dragleave="dragOver = false"
+                          @drop.prevent="onPreviewDrop">
+                          <v-icon size="30" class="mb-1">mdi-image-plus</v-icon>
+                          <span>Drop an image here, or choose Input</span>
+                        </div>
 
                       </v-card-text>
                     </v-card>
@@ -242,9 +356,19 @@ height: calc(100vh - 120px);
                   <!-- ===== EDITING SECTIONS (scrollable) ===== -->
                   <div class="edit-scroll" ref="editScroll">
 
+                    <!-- One tool at a time -->
+                    <div class="tool-tabs mb-3">
+                      <v-btn-toggle v-model="activeTool" mandatory dense>
+                        <v-btn v-for="tool in tools" :key="tool.id" :value="tool.id" small>
+                          <v-icon small class="tool-icon">{{ tool.icon }}</v-icon>
+                          <span class="tool-label">{{ tool.label }}</span>
+                        </v-btn>
+                      </v-btn-toggle>
+                    </div>
+
                     <!-- Input -->
-                    <v-card class="mb-3 section-card">
-                      <v-card-text class="pa-3">
+                    <v-card v-if="activeTool === 'input'" class="section-card">
+                      <v-card-text>
 
                         <v-btn-toggle v-model="inputMode" mandatory dense class="mb-2">
                           <v-btn small value="single">Single Image</v-btn>
@@ -280,14 +404,19 @@ height: calc(100vh - 120px);
 
                         <v-text-field v-model="outputFileName" label="Output filename" class="my-0 py-0"></v-text-field>
 
+                        <div v-if="sourceName" class="caption grey--text mt-1">
+                          {{ sourceName }} &middot; {{ sourceWidth }} &times; {{ sourceHeight }} px
+                        </div>
+
                       </v-card-text>
                     </v-card>
 
                     <!-- Resize -->
-                    <v-card class="mb-3 section-card">
-                      <v-card-text class="pa-3">
-                        <div class="section-header mb-5">
+                    <v-card v-if="activeTool === 'resize'" class="section-card">
+                      <v-card-text>
+                        <div class="section-header mb-3">
                           <v-icon small class="mr-1">mdi-arrow-expand-all</v-icon>Resize
+                          <span class="section-subtitle">Output size in pixels</span>
                         </div>
 
                         <v-row dense>
@@ -298,37 +427,50 @@ height: calc(100vh - 120px);
                             <v-text-field v-model.number="height" label="Height (px)" type="number" min="1" dense></v-text-field>
                           </v-col>
                         </v-row>
-                        <v-checkbox v-model="maintainAspectRatio" label="Maintain aspect ratio" dense></v-checkbox>
+                        <div class="d-flex align-center justify-space-between flex-wrap">
+                          <v-checkbox v-model="maintainAspectRatio" label="Maintain aspect ratio" dense class="mt-0"></v-checkbox>
+                          <v-btn x-small text :disabled="!sourceWidth" @click="resetSize">
+                            <v-icon small left>mdi-restore</v-icon>Original size
+                          </v-btn>
+                        </div>
                       </v-card-text>
                     </v-card>
 
                     <!-- Crop -->
-                    <v-card class="mb-3 section-card">
-                      <v-card-text class="pa-3">
-                        <div class="section-header mb-5">
+                    <v-card v-if="activeTool === 'crop'" class="section-card">
+                      <v-card-text>
+                        <div class="section-header mb-3">
                           <v-icon small class="mr-1">mdi-crop</v-icon>Crop
+                          <span class="section-subtitle">Zoom, pan, then apply</span>
                         </div>
 
-                        <v-select v-model="cropAspect" :items="cropAspects" label="Crop" dense hide-details
+                        <v-select v-model="cropAspect" :items="cropAspects" label="Aspect ratio" dense hide-details
                           class="mb-2"></v-select>
+
+                        <div class="d-flex flex-wrap mb-2" style="gap: 4px;">
+                          <v-chip v-for="p in quickCropAspects" :key="p.text" x-small
+                            :outlined="cropAspect !== p.value"
+                            :color="cropAspect === p.value ? 'primary' : undefined"
+                            @click="cropAspect = p.value">{{ p.text }}</v-chip>
+                        </div>
 
                         <div class="d-flex align-center">
                           <span class="slider-label-text">Zoom</span>
                           <v-slider v-model="zoom" min="1" max="10" step="0.1" hide-details thumb-label
                             class="flex-grow-1"></v-slider>
                         </div>
-                        <div class="caption grey--text mb-2">Scroll or pinch to zoom, drag to pan, then crop.</div>
+                        <div class="caption grey--text mb-2">Drag to pan &middot; scroll to zoom</div>
 
-                        <v-btn small color="primary" block @click="applyCrop" :disabled="!cropRegion">
+                        <v-btn small color="primary" block @click="applyCrop" :disabled="!imagePreview || !cropRegion">
                           <v-icon small left>mdi-crop</v-icon>Apply Crop
                         </v-btn>
                       </v-card-text>
                     </v-card>
 
                     <!-- Tilt -->
-                    <v-card class="mb-3 section-card">
-                      <v-card-text class="pa-3">
-                        <div class="section-header mb-5">
+                    <v-card v-if="activeTool === 'tilt'" class="section-card">
+                      <v-card-text>
+                        <div class="section-header mb-3">
                           <v-icon small class="mr-1">mdi-rotate-right</v-icon>Tilt
                           <span class="ml-auto caption grey--text">{{ rotation.toFixed(1) }}&deg;</span>
                         </div>
@@ -338,8 +480,6 @@ height: calc(100vh - 120px);
                           <v-slider v-model="rotation" min="-45" max="45" step="0.1" hide-details thumb-label
                             :disabled="!imagePreview" class="flex-grow-1"></v-slider>
                         </div>
-                        <div class="caption grey--text mb-2">Rotate to straighten the image. Edges are trimmed automatically.</div>
-
                         <v-btn text small block color="primary" @click="rotation = 0" :disabled="!rotation">
                           <v-icon small left>mdi-restore</v-icon>Reset Tilt
                         </v-btn>
@@ -347,10 +487,11 @@ height: calc(100vh - 120px);
                     </v-card>
 
                     <!-- Effects -->
-                    <v-card class="mb-3 section-card">
-                      <v-card-text class="pa-3">
-                        <div class="section-header mb-5">
+                    <v-card v-if="activeTool === 'effects'" class="section-card">
+                      <v-card-text>
+                        <div class="section-header mb-3">
                           <v-icon small class="mr-1">mdi-shimmer</v-icon>Effects
+                          <v-btn x-small text class="ml-auto" :disabled="!hasEffects" @click="resetEffects">Reset</v-btn>
                         </div>
 
                         <v-select v-model="selectedEffect" :items="effects" label="Effect" dense hide-details class="mb-2"></v-select>
@@ -370,7 +511,34 @@ height: calc(100vh - 120px);
                               <v-slider v-model="saturation" min="-100" max="100" hide-details thumb-label class="flex-grow-1"></v-slider>
                             </div>
                           </div>
-                          <v-switch class="mt-0" inset v-model="grayscale" label="Grayscale"></v-switch>
+                        </template>
+
+                        <template v-if="selectedEffect === 'mono'">
+                          <v-select v-model="monoSource" :items="monoSources" label="Monochrome source" dense hide-details
+                            class="mb-1">
+                            <template v-slot:item="{ item }">
+                              <div class="d-flex align-center">
+                                <span class="channel-swatch mr-2" :style="{ background: item.color }"></span>
+                                <span>{{ item.text }}</span>
+                              </div>
+                            </template>
+                            <template v-slot:selection="{ item }">
+                              <div class="d-flex align-center">
+                                <span class="channel-swatch mr-2" :style="{ background: item.color }"></span>
+                                <span>{{ item.text }}</span>
+                              </div>
+                            </template>
+                          </v-select>
+                          <div class="effect-help">{{ monoHelp }}</div>
+                          <div class="d-flex align-center">
+                            <span class="slider-label-text">Brightness</span>
+                            <v-slider v-model="brightness" min="-100" max="100" hide-details thumb-label class="flex-grow-1"></v-slider>
+                          </div>
+                          <div class="d-flex align-center">
+                            <span class="slider-label-text">Contrast</span>
+                            <v-slider v-model="contrast" min="-100" max="100" hide-details thumb-label class="flex-grow-1"></v-slider>
+                          </div>
+                          <v-switch class="mt-0" inset v-model="monoInvert" label="Invert (negative)"></v-switch>
                         </template>
 
                         <template v-if="selectedEffect === 'glitch'">
@@ -398,16 +566,22 @@ height: calc(100vh - 120px);
                     </v-card>
 
                     <!-- Export -->
-                    <v-card class="mb-3 section-card">
-                      <v-card-text class="pa-3">
-                        <div class="section-header mb-5">
+                    <v-card v-if="activeTool === 'export'" class="section-card">
+                      <v-card-text>
+                        <div class="section-header mb-3">
                           <v-icon small class="mr-1">mdi-export</v-icon>Export
+                          <span class="section-subtitle">Save the edited image</span>
                         </div>
 
                         <v-select v-model="format" :items="formats" label="Output format" dense hide-details class="mb-2"></v-select>
                         <v-slider v-if="format === 'image/jpeg'" v-model="quality" min="0" max="100" label="Quality" thumb-label></v-slider>
 
-                        <v-btn color="primary" block :disabled="(!file && !imagePreview) || !outputFileName" @click="processImage" class="mt-2">
+                        <div class="caption grey--text mb-2">
+                          {{ width }} &times; {{ height }} px &middot; {{ formatLabel }}<span v-if="selectedEffect === 'mono'"> &middot; {{ monoSourceLabel }}</span><br>
+                          File: {{ outputFileName || 'untitled' }}.{{ format.split('/')[1] }}
+                        </div>
+
+                        <v-btn color="primary" block :disabled="!imagePreview || !outputFileName" @click="processImage">
                           <v-icon small left>mdi-download</v-icon>Save Image
                         </v-btn>
                       </v-card-text>
@@ -448,12 +622,35 @@ height: calc(100vh - 120px);
           originalImage: null,
           previewImage: null,
           showOriginal: false,
+          _savedView: null,
           width: 1024,
           height: 1024,
           maintainAspectRatio: true,
           originalAspectRatio: null,
           outputFileName: '',
           inputMode: 'single',
+          sourceName: '',
+          sourceWidth: 0,
+          sourceHeight: 0,
+          previewCollapsed: false,
+          dragOver: false,
+
+          // ---- tools (one active at a time) ----
+          activeTool: 'input',
+          tools: [
+            { id: 'input', label: 'Input', icon: 'mdi-image' },
+            { id: 'resize', label: 'Resize', icon: 'mdi-arrow-expand-all' },
+            { id: 'crop', label: 'Crop', icon: 'mdi-crop' },
+            { id: 'tilt', label: 'Tilt', icon: 'mdi-rotate-right' },
+            { id: 'effects', label: 'Effects', icon: 'mdi-shimmer' },
+            { id: 'export', label: 'Export', icon: 'mdi-export' },
+          ],
+          quickCropAspects: [
+            { text: 'Original', value: 'original' },
+            { text: '1:1', value: 1 },
+            { text: '4:3', value: 4 / 3 },
+            { text: '16:9', value: 16 / 9 },
+          ],
 
           // ---- stitch ----
           stitchFiles: null,
@@ -470,7 +667,19 @@ height: calc(100vh - 120px);
           brightness: 0,
           contrast: 0,
           saturation: 0,
-          grayscale: false,
+          monoSource: 'luminance',
+          monoInvert: false,
+          monoSources: [
+            {
+              text: 'RGB (Luminance)',
+              value: 'luminance',
+              color: 'linear-gradient(to right, #e53935, #43a047, #1e88e5)'
+            },
+            { text: 'RGB (Average)', value: 'average', color: '#9e9e9e' },
+            { text: 'Red (R)', value: 'red', color: '#e53935' },
+            { text: 'Green (G)', value: 'green', color: '#43a047' },
+            { text: 'Blue (B)', value: 'blue', color: '#1e88e5' },
+          ],
           glitchIntensity: 0,
           glitchFrequency: 0.5,
           noiseIntensity: 0,
@@ -490,6 +699,7 @@ height: calc(100vh - 120px);
           effects: [
             { text: 'None', value: 'none' },
             { text: 'Color Adjust', value: 'color' },
+            { text: 'Monochrome', value: 'mono' },
             { text: 'Glitch', value: 'glitch' },
             { text: 'Noise', value: 'noise' },
             { text: 'Edge', value: 'edge' },
@@ -555,13 +765,40 @@ height: calc(100vh - 120px);
           return this.enableShader && this.threeReady;
         },
         stdFilterStyle: function () {
-          if (this.showOriginal || this.useThreePreview) return {};
+          if (this.showOriginal || this.useThreePreview || this.selectedEffect !== 'color') return {};
           return {
             filter: 'brightness(' + (100 + this.brightness) + '%) ' +
               'contrast(' + (100 + this.contrast) + '%) ' +
-              'saturate(' + (100 + this.saturation) + '%) ' +
-              (this.grayscale ? 'grayscale(100%)' : '')
+              'saturate(' + (100 + this.saturation) + '%)'
           };
+        },
+        // Numeric mode sent to the shader / canvas renderer.
+        monoModeValue: function () {
+          var modes = { luminance: 1, average: 2, red: 3, green: 4, blue: 5 };
+          return modes[this.monoSource] || 1;
+        },
+        monoSourceLabel: function () {
+          var item = this.monoSources.find(function (s) { return s.value === this.monoSource; }, this);
+          return item ? item.text : 'RGB (Luminance)';
+        },
+        monoHelp: function () {
+          switch (this.monoSource) {
+            case 'average': return 'Simple average of R, G and B.';
+            case 'red': return 'Uses only the R value (0-255) as the gray value.';
+            case 'green': return 'Uses only the G value (0-255) as the gray value.';
+            case 'blue': return 'Uses only the B value (0-255) as the gray value.';
+            default: return 'Perceptual RGB luminance (0.299 R + 0.587 G + 0.114 B).';
+          }
+        },
+        formatLabel: function () {
+          var item = this.formats.find(function (f) { return f.value === this.format; }, this);
+          return item ? item.text : this.format;
+        },
+        hasEffects: function () {
+          return this.selectedEffect !== 'none' || !!this.brightness || !!this.contrast ||
+            !!this.saturation || this.monoSource !== 'luminance' || this.monoInvert ||
+            !!this.glitchIntensity || !!this.noiseIntensity || !!this.edgeIntensity ||
+            !!this.blurIntensity || !!this.mosaicIntensity;
         },
         previewInnerStyle: function () {
           if (this.showOriginal) return {};
@@ -660,10 +897,22 @@ height: calc(100vh - 120px);
           }
           this._refreshPreview();
         },
-        brightness: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
-        contrast: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
+        brightness: function () { this._onAdjustmentChange(); },
+        contrast: function () { this._onAdjustmentChange(); },
         saturation: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
-        grayscale: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
+        monoSource: function () { this._onAdjustmentChange(); },
+        monoInvert: function () { this._onAdjustmentChange(); },
+        previewCollapsed: function (v) {
+          var self = this;
+          this.$nextTick(function () {
+            if (!v && self.selectedEffect !== 'none' && !self.threeInitialized) self.initThreeJS();
+            self._refreshPreview();
+          });
+        },
+        activeTool: function () {
+          var scroller = this.$refs.editScroll;
+          if (scroller) scroller.scrollTop = 0;
+        },
         glitchIntensity: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
         glitchFrequency: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
         noiseIntensity: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
@@ -697,6 +946,9 @@ height: calc(100vh - 120px);
           this.stitchImages = [];
           this.cropAspect = 'original';
           this.outputFileName = '';
+          this.sourceName = '';
+          this.sourceWidth = 0;
+          this.sourceHeight = 0;
         },
         stitchLayout: function () { this._autoStitch(); },
         stitchCols: function () { this._autoStitch(); },
@@ -738,7 +990,11 @@ height: calc(100vh - 120px);
                 self.originalAspectRatio = img.width / img.height;
                 self.width = img.width;
                 self.height = img.height;
-                var base = file.name.substring(0, file.name.lastIndexOf('.'));
+                self.sourceWidth = img.width;
+                self.sourceHeight = img.height;
+                self.sourceName = file.name;
+                var dot = file.name.lastIndexOf('.');
+                var base = dot > 0 ? file.name.substring(0, dot) : file.name;
                 self.outputFileName = base + '_edited';
                 self._refreshPreview();
                 if (!self.threeInitialized) {
@@ -754,20 +1010,69 @@ height: calc(100vh - 120px);
           } else {
             self.originalImage = null;
             self.previewImage = null;
+            self.imagePreview = null;
             self.originalAspectRatio = null;
+            self.sourceName = '';
+            self.sourceWidth = 0;
+            self.sourceHeight = 0;
             self.outputFileName = '';
             self.rotation = 0;
             self.cropAspect = 'original';
           }
         },
 
+        onPreviewDrop: function (e) {
+          this.dragOver = false;
+          var files = e.dataTransfer && e.dataTransfer.files;
+          if (!files || !files.length) return;
+          if (this.inputMode === 'stitch') this.onStitchFilesAdded(files);
+          else this.onFileSelected(files[0]);
+        },
+
+        resetView: function () {
+          this.zoom = 1;
+          this.panX = 0;
+          this.panY = 0;
+        },
+
+        resetSize: function () {
+          if (!this.sourceWidth || !this.sourceHeight) return;
+          this.width = this.sourceWidth;
+          this.height = this.sourceHeight;
+        },
+
+        resetEffects: function () {
+          this.selectedEffect = 'none';
+          this.brightness = 0;
+          this.contrast = 0;
+          this.saturation = 0;
+          this.monoSource = 'luminance';
+          this.monoInvert = false;
+          this.glitchIntensity = 0;
+          this.noiseIntensity = 0;
+          this.edgeIntensity = 0;
+          this.blurIntensity = 0;
+          this.mosaicIntensity = 0;
+          this._syncShaderUniforms();
+          this._refreshPreview();
+        },
+
         showOriginalImage: function () {
+          if (this.showOriginal) return;
+          this._savedView = { zoom: this.zoom, panX: this.panX, panY: this.panY };
           this.showOriginal = true;
           this.zoom = 1; this.panX = 0; this.panY = 0;
           this._syncShaderUniforms();
         },
         hideOriginalImage: function () {
+          if (!this.showOriginal) return;
           this.showOriginal = false;
+          if (this._savedView) {
+            this.zoom = this._savedView.zoom;
+            this.panX = this._savedView.panX;
+            this.panY = this._savedView.panY;
+            this._savedView = null;
+          }
           this._syncShaderUniforms();
         },
 
@@ -927,6 +1232,9 @@ height: calc(100vh - 120px);
             self.imagePreview = dataUrl;
             self.width = canvas.width;
             self.height = canvas.height;
+            self.sourceWidth = canvas.width;
+            self.sourceHeight = canvas.height;
+            self.sourceName = 'Stitched images (' + images.length + ')';
             self.originalAspectRatio = canvas.width / canvas.height;
             self.rotation = 0;
             self.cropAspect = 'original';
@@ -975,7 +1283,8 @@ height: calc(100vh - 120px);
               uBrightness: { value: 0 },
               uContrast: { value: 1 },
               uSaturation: { value: 1 },
-              uGrayscale: { value: 0 },
+              uMonoMode: { value: 0 },
+              uMonoInvert: { value: 0 },
               uGlitchIntensity: { value: 0 },
               uGlitchFrequency: { value: 0.5 },
               uNoiseIntensity: { value: 0 },
@@ -995,7 +1304,7 @@ height: calc(100vh - 120px);
             var frag = [
               'precision highp float;',
               'uniform sampler2D tDiffuse;',
-              'uniform float uBrightness,uContrast,uSaturation,uGrayscale,uShowOriginal;',
+              'uniform float uBrightness,uContrast,uSaturation,uMonoMode,uMonoInvert,uShowOriginal;',
               'uniform float uGlitchIntensity,uGlitchFrequency,uNoiseIntensity;',
               'uniform float uEdgeIntensity,uBlurIntensity,uMosaicIntensity,uMosaicSize;',
               'uniform vec2 uResolution;',
@@ -1008,7 +1317,18 @@ height: calc(100vh - 120px);
               'vec3 c=col.rgb;c+=uBrightness;',
               'c=(c-0.5)*uContrast+0.5;',
               'float l=lum(c);c=mix(vec3(l),c,uSaturation);',
-              'if(uGrayscale>0.5)c=vec3(lum(c));',
+
+              // Monochrome: RGB luminance / average / single channel
+              'if(uMonoMode>0.5){',
+              'float m;',
+              'if(uMonoMode<1.5)m=dot(c,vec3(0.299,0.587,0.114));',
+              'else if(uMonoMode<2.5)m=(c.r+c.g+c.b)/3.0;',
+              'else if(uMonoMode<3.5)m=c.r;',
+              'else if(uMonoMode<4.5)m=c.g;',
+              'else m=c.b;',
+              'if(uMonoInvert>0.5)m=1.0-m;',
+              'c=vec3(clamp(m,0.0,1.0));',
+              '}',
 
               // Glitch (static)
               'float gi=uGlitchIntensity;',
@@ -1133,6 +1453,14 @@ height: calc(100vh - 120px);
           this._renderPending = true;
         },
 
+        // Adjustments are CSS-driven in Color Adjust mode, but need a canvas
+        // re-render for Monochrome mode when WebGL is unavailable.
+        _onAdjustmentChange: function () {
+          this._syncShaderUniforms();
+          this.requestShaderRender();
+          if (this.selectedEffect === 'mono' && !this.useThreePreview) this._refreshPreview();
+        },
+
         measureContainer: function () {
           var wrap = this.$refs.previewWrap;
           if (!wrap) return;
@@ -1198,7 +1526,9 @@ height: calc(100vh - 120px);
             c.width = self.width;
             c.height = self.height;
             ctx.drawImage(img, 0, 0, self.width, self.height);
-            self._applyCssFilters(ctx);
+            // Monochrome is baked into the preview canvas. Color Adjust stays
+            // as a CSS filter on the <img> so slider changes feel instant.
+            if (self.selectedEffect === 'mono') self._applyMonoFilter(ctx);
             self.previewImage = c.toDataURL(self.format, self.quality / 100);
             self.measureContainer();
           };
@@ -1206,25 +1536,49 @@ height: calc(100vh - 120px);
         },
 
         _applyCssFilters: function (ctx) {
+          if (this.showOriginal || this.selectedEffect !== 'color') return;
           var temp = document.createElement('canvas');
           temp.width = ctx.canvas.width;
           temp.height = ctx.canvas.height;
           var tc = temp.getContext('2d');
           tc.drawImage(ctx.canvas, 0, 0);
-          if (this.grayscale) {
-            var d = tc.getImageData(0, 0, temp.width, temp.height);
-            var pix = d.data;
-            for (var i = 0; i < pix.length; i += 4) {
-              var avg = (pix[i] + pix[i + 1] + pix[i + 2]) / 3;
-              pix[i] = avg; pix[i + 1] = avg; pix[i + 2] = avg;
-            }
-            tc.putImageData(d, 0, 0);
-          }
           ctx.filter = 'brightness(' + (100 + this.brightness) + '%) ' +
             'contrast(' + (100 + this.contrast) + '%) ' +
             'saturate(' + (100 + this.saturation) + '%)';
           ctx.drawImage(temp, 0, 0);
           ctx.filter = 'none';
+        },
+
+        // Canvas fallback for Monochrome mode (matches the shader maths).
+        _applyMonoFilter: function (ctx) {
+          if (this.showOriginal) return;
+          var d = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+          var pix = d.data;
+          var b = this.brightness / 100;
+          var c = 1 + this.contrast / 100;
+          var mode = this.monoModeValue;
+          var invert = this.monoInvert;
+
+          for (var i = 0; i < pix.length; i += 4) {
+            var r = (pix[i] / 255 + b - 0.5) * c + 0.5;
+            var g = (pix[i + 1] / 255 + b - 0.5) * c + 0.5;
+            var bl = (pix[i + 2] / 255 + b - 0.5) * c + 0.5;
+
+            var v;
+            if (mode === 1) v = 0.299 * r + 0.587 * g + 0.114 * bl;
+            else if (mode === 2) v = (r + g + bl) / 3;
+            else if (mode === 3) v = r;
+            else if (mode === 4) v = g;
+            else v = bl;
+
+            v = Math.max(0, Math.min(1, v));
+            if (invert) v = 1 - v;
+            var gray = Math.round(v * 255);
+            pix[i] = gray;
+            pix[i + 1] = gray;
+            pix[i + 2] = gray;
+          }
+          ctx.putImageData(d, 0, 0);
         },
 
         _renderShaderPreview: function () {
@@ -1253,10 +1607,12 @@ height: calc(100vh - 120px);
         _syncShaderUniforms: function () {
           if (!this._material) return;
           var u = this._material.uniforms;
-          u.uBrightness.value = this.showOriginal ? 0 : this.brightness / 100;
-          u.uContrast.value = this.showOriginal ? 1 : 1 + this.contrast / 100;
-          u.uSaturation.value = this.showOriginal ? 1 : 1 + this.saturation / 100;
-          u.uGrayscale.value = this.showOriginal ? 0 : (this.grayscale ? 1 : 0);
+          var adjust = this.selectedEffect === 'color' || this.selectedEffect === 'mono';
+          u.uBrightness.value = (this.showOriginal || !adjust) ? 0 : this.brightness / 100;
+          u.uContrast.value = (this.showOriginal || !adjust) ? 1 : 1 + this.contrast / 100;
+          u.uSaturation.value = (this.showOriginal || this.selectedEffect !== 'color') ? 1 : 1 + this.saturation / 100;
+          u.uMonoMode.value = (this.showOriginal || this.selectedEffect !== 'mono') ? 0 : this.monoModeValue;
+          u.uMonoInvert.value = (this.showOriginal || this.selectedEffect !== 'mono') ? 0 : (this.monoInvert ? 1 : 0);
           u.uGlitchIntensity.value = this.showOriginal ? 0 : this.glitchIntensity;
           u.uGlitchFrequency.value = this.showOriginal ? 0.5 : this.glitchFrequency;
           u.uNoiseIntensity.value = this.showOriginal ? 0 : this.noiseIntensity;
@@ -1318,11 +1674,12 @@ height: calc(100vh - 120px);
             c.width = self.width;
             c.height = self.height;
             ctx.drawImage(img, 0, 0, self.width, self.height);
-            self._applyCssFilters(ctx);
+            if (self.selectedEffect === 'mono') self._applyMonoFilter(ctx);
+            else self._applyCssFilters(ctx);
             var out = self._rotateCanvas(c, self.rotation);
             self._download(out.toDataURL(self.format, self.quality / 100));
           };
-          img.src = this.previewImage || this.originalImage;
+          img.src = this.originalImage;
         },
 
         _saveShader: function () {
@@ -1390,6 +1747,8 @@ height: calc(100vh - 120px);
             self.imagePreview = dataUrl;
             self.width = c.width;
             self.height = c.height;
+            self.sourceWidth = c.width;
+            self.sourceHeight = c.height;
             self.originalAspectRatio = c.width / c.height;
             self.zoom = 1;
             self.panX = 0;
