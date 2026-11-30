@@ -763,7 +763,7 @@
                 tDiffuse: { value: null },
                 uTexelSize: { value: new THREE.Vector2(1 / _GlassSize.x, 1 / _GlassSize.y) },
                 uDirection: { value: new THREE.Vector2(1, 0) },
-                uRadius: { value: 1.6 },
+                uRadius: { value: 0.8 },
             },
             vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
             fragmentShader: `
@@ -1350,9 +1350,26 @@
                 const dz = camera.position.z - this.mesh.position.z;
                 const inside = (dx * dx + dz * dz <= 1.0 * 1.0) && Math.abs(dy) <= 1.5;
                 this._cameraInside = inside;
-                const sphereOrder = inside ? 1 : -1;
-                if (Manager && Manager._Button_Home) Manager._Button_Home.renderOrder = sphereOrder;
-                if (Manager && Manager._Button_Music) Manager._Button_Music.renderOrder = sphereOrder;
+
+                // 猫は「ユーザーも猫も乗りかご内」のときだけシャープ。
+                // それ以外はガラスより先に描いて、越し見ではにじませる。
+                let catInside = false;
+                if (Cat && Cat._Object && Cat._Renderables) {
+                    const cp = Cat._Object.position;
+                    const cdx = cp.x - this.mesh.position.x;
+                    const cdy = cp.y - this.mesh.position.y;
+                    const cdz = cp.z - this.mesh.position.z;
+                    catInside = (cdx * cdx + cdz * cdz <= 1.0 * 1.0) && Math.abs(cdy) <= 1.5;
+                    const catSharp = inside && catInside;
+                    // 透明パスに移してガラスの後に描くことで、ガラスのくすみは残したまま猫だけシャープにする
+                    for (const part of Cat._Renderables) part.renderOrder = catSharp ? 3 : -1;
+                    if (Cat._RenderableMaterials) {
+                        for (const entry of Cat._RenderableMaterials) {
+                            entry.material.transparent = catSharp ? true : entry.wasTransparent;
+                        }
+                    }
+                }
+                this._catSharpInside = inside && catInside;
 
                 // Bloom専用のUI文字や魚もぼかし元に含めるため、レイヤーを一時的に追加。
                 // ガラス面だけを外し、子の操作パネル／文字は残す（＝にじみ対象）。
@@ -2552,6 +2569,22 @@
                                 });
                             }
                         }
+
+                        // マテリアル設定が確定した後に、描画順を操作する対象をまとめて取得する
+                        this._Renderables = [];
+                        this._RenderableMaterials = [];
+                        const seenMaterials = new Set();
+                        _model.traverse((o) => {
+                            if (!o.isMesh && !o.isLine && !o.isPoints) return;
+                            this._Renderables.push(o);
+                            const mats = Array.isArray(o.material) ? o.material : [o.material];
+                            for (const mat of mats) {
+                                if (mat && !seenMaterials.has(mat)) {
+                                    seenMaterials.add(mat);
+                                    this._RenderableMaterials.push({ material: mat, wasTransparent: mat.transparent });
+                                }
+                            }
+                        });
 
                         // パーティクルで登場するまで中心で待機し、勝手に歩き出さないようにする
                         this._PauseAnimation = true;
@@ -5166,15 +5199,28 @@
                 this._UI_Home.Depth_Test = true;
                 this._UI_Home.Depth_Write = true;
                 this._UI_Home.Position = new THREE.Vector3(0.0, Player.Position.y + 2.26, 0.0);
-                if (this._UI_Home.Mesh_Front) this._UI_Home.Mesh_Front.layers.set(BLOOM_LAYER);
-                if (this._UI_Home.Mesh_Back) this._UI_Home.Mesh_Back.layers.set(BLOOM_LAYER);
+                // HOME/MUSIC の文字はグロー合成でにじませず、常にシャープに重ねる
+                if (this._UI_Home.Mesh_Front) {
+                    this._UI_Home.Mesh_Front.layers.set(0);
+                    this._UI_Home.Mesh_Front.renderOrder = 1;
+                }
+                if (this._UI_Home.Mesh_Back) {
+                    this._UI_Home.Mesh_Back.layers.set(0);
+                    this._UI_Home.Mesh_Back.renderOrder = 1;
+                }
                 this._UI_Music.Initialize();
                 this._UI_Music.Fog = false;
                 this._UI_Music.Depth_Test = true;
                 this._UI_Music.Depth_Write = true;
                 this._UI_Music.Position = new THREE.Vector3(0.0, Player.Position.y - 2.74, 0.0);
-                if (this._UI_Music.Mesh_Front) this._UI_Music.Mesh_Front.layers.set(BLOOM_LAYER);
-                if (this._UI_Music.Mesh_Back) this._UI_Music.Mesh_Back.layers.set(BLOOM_LAYER);
+                if (this._UI_Music.Mesh_Front) {
+                    this._UI_Music.Mesh_Front.layers.set(0);
+                    this._UI_Music.Mesh_Front.renderOrder = 1;
+                }
+                if (this._UI_Music.Mesh_Back) {
+                    this._UI_Music.Mesh_Back.layers.set(0);
+                    this._UI_Music.Mesh_Back.renderOrder = 1;
+                }
                 this.updateHomeMusicAnchor();
                 if (this._Button_Home) Scene.remove(this._Button_Home);
                 if (this._Button_Music) Scene.remove(this._Button_Music);
@@ -5270,6 +5316,9 @@
                 this._Button_Home.material.uniforms.uFresnelColor.value.set(0.5, 0.75, 1.0);
                 this._Button_Music.material.uniforms.uBaseColor.value.set(0.5, 0.4, 1.0);
                 this._Button_Music.material.uniforms.uFresnelColor.value.set(0.7, 0.55, 1.0);
+                // シャボン玉（HOME/MUSIC の球）はガラス越しでも常にシャープ
+                this._Button_Home.renderOrder = 1;
+                this._Button_Music.renderOrder = 1;
                 this._Button_Home.position.copy(this._UI_Home.Position);
                 this._Button_Music.position.copy(this._UI_Music.Position);
                 this._Button_Home.userData.buttonType = 'home';
@@ -5431,6 +5480,10 @@
 
                         this._RenderPanel = new C_TogglePanel('RENDER', 'rendering');
                         this._Button_Render = this._RenderPanel.button;
+                        // レンダラー切替の光る球はガラスより先に描き、越し見ではにじませる
+                        for (const part of [this._RenderPanel.button, this._RenderPanel._buttonRing, this._RenderPanel._buttonHalo]) {
+                            if (part) part.renderOrder = -1;
+                        }
                         this._RenderPanel._panelGroup.position.set(-2.0, 1.0, 0);
                         this._RenderPanel._panelGroup.lookAt(-2.0, 1.0, 1.0);
                         Scene.add(this._RenderPanel._panelGroup);
