@@ -23,18 +23,18 @@
     <link href="Asset/CSS/Game.css" rel="stylesheet" />
 
     <title>Kitty Hopper</title>
-    <meta name="description" content="An endless jumping game - tap to make a cat hop over red barriers in 3D.">
+    <meta name="description" content="An endless jumping game - tap to make a cat hop over low barriers and avoid high ones in 3D.">
     <link rel="canonical" href="https://fum0000.github.io/FUM_WebSite/Game_KittyHopper.html">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="FUM Website">
     <meta property="og:title" content="Kitty Hopper">
-    <meta property="og:description" content="An endless jumping game - tap to make a cat hop over red barriers in 3D.">
+    <meta property="og:description" content="An endless jumping game - tap to make a cat hop over low barriers and avoid high ones in 3D.">
     <meta property="og:url" content="https://fum0000.github.io/FUM_WebSite/Game_KittyHopper.html">
     <meta property="og:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
     <meta property="og:locale" content="en_US">
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="Kitty Hopper">
-    <meta name="twitter:description" content="An endless jumping game - tap to make a cat hop over red barriers in 3D.">
+    <meta name="twitter:description" content="An endless jumping game - tap to make a cat hop over low barriers and avoid high ones in 3D.">
     <meta name="twitter:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
     <meta name="robots" content="index, follow">
 </head>
@@ -220,12 +220,12 @@
 
             _Flag_Loaded = false;
             _Flag_Jumping = false;
-            _Flag_Pointed = false;
             _Jump_Count = 0;
             _Jump_Timer = 0;
             _Speed_Past = 1.2;
             _Speed = this._Speed_Past;
-            _Speed_Acceleration = 1;
+            _Speed_Max = 1.8;
+            _Speed_Acceleration = 1.0003;
             _Jump_Acceleration = 1.2;
             _Jump_Velocity = 2.5;
             _AnimationSpeed = 0.01;
@@ -233,10 +233,8 @@
 
             get Flag_Loaded() { return this._Flag_Loaded; }
             get Flag_Jumping() { return this._Flag_Jumping; }
-            get Flag_Pointed() { return this._Flag_Pointed; }
             get Position() { return this._Object.position; }
 
-            set Flag_Pointed(_bool) { this._Flag_Pointed = _bool; }
             set Position(_vector3) { this._Object ? this._Object.position.set(_vector3.x, _vector3.y, _vector3.z) : null; }
 
             constructor() {
@@ -266,7 +264,8 @@
                 this._Jump_Timer = 0;
                 this._Speed_Past = 1.2;
                 this._Speed = this._Speed_Past;
-                this._Speed_Acceleration = 1;
+                this._Speed_Max = 1.8;
+                this._Speed_Acceleration = 1.0003;
                 this._Jump_Acceleration = 1.2;
                 this._Jump_Velocity = 2.5;
                 this.Position = new THREE.Vector3(0, 0, 0);
@@ -283,7 +282,7 @@
                 const animationDelta = Math.min((now - this._LastUpdateTime) / 1000, 0.1) * (this._AnimationSpeed * FC_Environment.FPS);
                 this._LastUpdateTime = now;
 
-                this._Speed *= this._Speed_Acceleration;
+                this.Speed_Up();
                 this.Move(new THREE.Vector3(0, 0, this._Speed * FC_Environment.TIME_DELTA));
                 this.Gravity();
 
@@ -293,6 +292,10 @@
             Move(_vector3) {
                 this._Object.position.add(_vector3);
             }
+            Speed_Up() {
+                this._Speed_Past = Math.min(this._Speed_Max, this._Speed_Past * this._Speed_Acceleration);
+                if (!this._Flag_Jumping) this._Speed = this._Speed_Past;
+            }
             Gravity() {
                 if (this._Flag_Jumping) {
                     this._Jump_Timer += FC_Environment.TIME_DELTA;
@@ -301,7 +304,6 @@
                     if (this.Position.y < 0) {
                         this.Position = new THREE.Vector3(this.Position.x, 0, this.Position.z);
                         this._Flag_Jumping = false;
-                        this._Flag_Pointed = false;
                         this._Speed = this._Speed_Past;
                     }
                 }
@@ -315,23 +317,40 @@
                     this._Flag_Jumping = true;
                     this._Jump_Count++;
                     this._Jump_Timer = 0;
-                    this._Speed_Past = this._Speed;
-                    this._Speed *= this._Jump_Acceleration;
+                    this._Speed = this._Speed_Past * this._Jump_Acceleration;
                 }
             }
         }
         class C_Generator_Bar extends FC_GameObject {
 
-            _DISTANCE_START = 10;
+            _DISTANCE_START = 8;
             _NUMBER = 20;
             _NUMBER_TUTORIAL = 3;
 
             _List = [];
             _Distance_Generate = this._DISTANCE_START;
-            _Range_Shortest = 0.6;
-            _Range_Longest = this._Range_Shortest + 3.0;
             _Point = 10;
+            _Point_High = 15;
             _Color = 0xCF0000;
+            _Color_High = 0x8B0000;
+            _Height_Low = 0.05;
+            _Height_High = 0.5;
+
+            _PATTERNS = [
+                [["HIGH", 5.0]],
+                [["LOW", 3.6]],
+                [["LOW", 3.4], ["HIGH", 2.8]],
+                [["HIGH", 3.4], ["LOW", 2.8]],
+                [["LOW", 3.2], ["LOW", 2.6]],
+                [["HIGH", 3.2], ["HIGH", 2.6]],
+                [["LOW", 3.2], ["HIGH", 2.6], ["LOW", 2.8]],
+                [["HIGH", 3.2], ["LOW", 2.6], ["HIGH", 2.8]],
+                [["LOW", 3.0], ["LOW", 2.6], ["HIGH", 2.8]],
+                [["LOW", 3.0], ["HIGH", 2.6], ["LOW", 2.6], ["HIGH", 2.6]],
+            ];
+            _Pattern_Index = 0;
+            _Pattern_Cursor = 0;
+            _Pattern = null;
 
             constructor() {
                 super();
@@ -351,13 +370,15 @@
                     const material = new THREE.MeshBasicMaterial({ color: this._Color });
                     const mesh = new THREE.Mesh(geometry, material);
                     mesh.scale.set(1, 0.1, 0.02);
+                    mesh.userData.Type = "LOW";
+                    mesh.userData.Scored = false;
 
                     if (i < this._NUMBER_TUTORIAL) {
-                        mesh.position.set(0, mesh.scale.y * 0.5, (i + 1) * this._DISTANCE_START);
+                        mesh.position.set(0, this._Height_Low, (i + 1) * this._DISTANCE_START);
                         this._List.push(mesh);
                     }
                     else {
-                        mesh.position.set(0, mesh.scale.y * 0.5, 0);
+                        mesh.position.set(0, this._Height_Low, 0);
                         this._List.push(mesh);
                         this.#Place(i);
                     }
@@ -366,35 +387,68 @@
                 }
             }
             #Place(_index) {
-                const near = this._Distance_Generate + this._Range_Shortest;
-                const far = this._Distance_Generate + this._Range_Longest;
-                this._List[_index].position.z = RandomNumber_Between(near, far);
-                this._Distance_Generate = this._List[_index].position.z;
+                const pattern = this.#Next_Pattern();
+                const mesh = this._List[_index];
+
+                this.#Set_Type(_index, pattern[0]);
+                this._Distance_Generate += pattern[1];
+                mesh.position.z = this._Distance_Generate;
+                mesh.userData.Scored = false;
             }
             #Reset() {
                 this._Distance_Generate = this._NUMBER_TUTORIAL * this._DISTANCE_START;
+                this._Pattern_Index = 0;
+                this._Pattern_Cursor = 0;
+                this._Pattern = null;
+
                 for (let i = 0; i < this._NUMBER; i++) {
                     if (i < this._NUMBER_TUTORIAL) {
-                        this._List[i].position.set(0, this._List[i].scale.y * 0.5, (i + 1) * this._DISTANCE_START);
+                        this.#Set_Type(i, "LOW");
+                        this._List[i].position.set(0, this._Height_Low, (i + 1) * this._DISTANCE_START);
+                        this._List[i].userData.Scored = false;
                     }
                     else {
-                        this._List[i].position.set(0, this._List[i].scale.y * 0.5, 0);
                         this.#Place(i);
                     }
                 }
             }
+            #Next_Pattern() {
+                if (this._Pattern == null || this._Pattern_Cursor >= this._Pattern.length) {
+                    this._Pattern = this._PATTERNS[this._Pattern_Index % this._PATTERNS.length];
+                    this._Pattern_Index++;
+                    this._Pattern_Cursor = 0;
+                }
+                return this._Pattern[this._Pattern_Cursor++];
+            }
+            #Set_Type(_index, _type) {
+                const mesh = this._List[_index];
+                const is_high = _type == "HIGH";
+
+                mesh.userData.Type = _type;
+                mesh.position.y = is_high ? this._Height_High : this._Height_Low;
+                mesh.material.color.setHex(is_high ? this._Color_High : this._Color);
+            }
 
             #Check_Cat() {
                 for (let i = 0; i < this._NUMBER; i++) {
-                    if (this._List[i].position.z < Cat.Position.z - 10) {
+                    const mesh = this._List[i];
+
+                    if (mesh.position.z < Cat.Position.z - 10) {
                         this.#Place(i);
                     }
-                    if (Cat.Position.z > this._List[i].position.z - 0.2 && Cat.Position.z < this._List[i].position.z + 0.24) {
-                        if (!Cat.Flag_Jumping) Manager.GameOver();
+                    if (Cat.Position.z > mesh.position.z - 0.2 && Cat.Position.z < mesh.position.z + 0.24) {
+                        if (mesh.userData.Type == "HIGH") {
+                            if (Cat.Position.y > 0.14) Manager.GameOver();
+                            else if (!mesh.userData.Scored) {
+                                Manager.Add_Score(this._Point_High);
+                                mesh.userData.Scored = true;
+                            }
+                        }
                         else {
-                            if (!Cat.Flag_Pointed) {
+                            if (!Cat.Flag_Jumping) Manager.GameOver();
+                            else if (!mesh.userData.Scored) {
                                 Manager.Add_Score(this._Point);
-                                Cat.Flag_Pointed = true;
+                                mesh.userData.Scored = true;
                             }
                         }
                     }
