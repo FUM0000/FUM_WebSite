@@ -1670,35 +1670,75 @@
             let resultTimer = 0;
             let outcome = '';
 
+            const WINS_KEY = 'miniArcade.tictactoeWins';
+            let wins = 0;
+            try { wins = parseInt(localStorage.getItem(WINS_KEY), 10) || 0; } catch (error) { wins = 0; }
+            wins = clamp(wins, 0, 9);
+            const level = Math.min(10, wins + 1);
+            const skill = (level - 1) / 9; // 0..1
+
+            function saveWins() {
+                try { localStorage.setItem(WINS_KEY, String(wins)); } catch (error) { /* storage can be unavailable */ }
+            }
+
             function winnerOf(grid) {
                 const lines = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
                 for (const line of lines) {
                     if (grid[line[0]] && grid[line[0]] === grid[line[1]] && grid[line[0]] === grid[line[2]]) return grid[line[0]];
                 }
-                return board.every((v) => v) ? 'draw' : '';
+                return grid.every((v) => v) ? 'draw' : '';
+            }
+
+            function minimax(grid, mark) {
+                const result = winnerOf(grid);
+                if (result === 'O') return { score: 10 };
+                if (result === 'X') return { score: -10 };
+                if (result === 'draw') return { score: 0 };
+                let best = null;
+                for (let i = 0; i < 9; i++) {
+                    if (grid[i]) continue;
+                    const next = grid.slice();
+                    next[i] = mark;
+                    const reply = minimax(next, mark === 'O' ? 'X' : 'O');
+                    const score = reply.score + (mark === 'O' ? -0.1 : 0.1); // prefer faster wins / slower losses
+                    if (!best || (mark === 'O' ? score > best.score : score < best.score)) {
+                        best = { index: i, score };
+                    }
+                }
+                return best || { score: 0 };
             }
 
             function aiMove() {
-                const copy = board.slice();
-                const options = [];
-                for (let i = 0; i < 9; i++) {
-                    if (copy[i]) continue;
-                    const scoreCell = (mark) => {
-                        const trial = copy.slice();
-                        trial[i] = mark;
-                        return winnerOf(trial) === mark;
+                const empty = [];
+                for (let i = 0; i < 9; i++) if (!board[i]) empty.push(i);
+                if (!empty.length) return;
+
+                let choice = empty[0];
+                // Low levels make mistakes on purpose; high levels play perfectly.
+                const randomChance = lerp(0.55, 0.0, skill);
+                if (Math.random() < randomChance) {
+                    choice = pick(empty);
+                } else {
+                    // Tactical move: win now, block now, else minimax.
+                    const tactical = () => {
+                        for (const mark of ['O', 'X']) {
+                            for (const i of empty) {
+                                const trial = board.slice();
+                                trial[i] = mark;
+                                if (winnerOf(trial) === mark) return i;
+                            }
+                        }
+                        return -1;
                     };
-                    let score = 0;
-                    if (scoreCell('O')) score = 100;
-                    else if (scoreCell('X')) score = 80;
-                    else if (i === 4) score = 12;
-                    else if ([0, 2, 6, 8].indexOf(i) >= 0) score = 6;
-                    else score = 2;
-                    options.push({ i, score: score + Math.random() });
+                    const quick = tactical();
+                    if (quick >= 0 && Math.random() < lerp(0.45, 1, skill)) {
+                        choice = quick;
+                    } else {
+                        const best = minimax(board.slice(), 'O');
+                        choice = typeof best.index === 'number' ? best.index : pick(empty);
+                    }
                 }
-                if (!options.length) return;
-                options.sort((a, b) => b.score - a.score);
-                const choice = options[0].i;
+
                 board[choice] = 'O';
                 const result = winnerOf(board);
                 if (result) resolve(result); else turn = 'player';
@@ -1707,13 +1747,15 @@
             function resolve(result) {
                 outcome = result;
                 resultTimer = 0.95;
-                api.setExtra('RESULT', result === 'X' ? 'WIN' : result === 'O' ? 'LOSE' : 'DRAW');
+                api.setExtra('CPU', 'LV ' + level + ' / 10');
                 const cx = api.W / 2;
                 const cy = api.H / 2;
                 if (result === 'X') {
                     api.addScore(100);
                     api.burst(cx, cy, pal.mint, 26);
                     api.sfx('win');
+                    wins = Math.min(9, wins + 1);
+                    saveWins();
                 } else if (result === 'O') {
                     api.burst(cx, cy, pal.coral, 18);
                     api.sfx('bad');
@@ -1723,6 +1765,8 @@
                     api.sfx('flip');
                 }
             }
+
+            api.setExtra('CPU', 'LV ' + level + ' / 10');
 
             return {
                 pointer(event) {
@@ -1806,6 +1850,17 @@
             let resultTimer = 0;
             let hoverCol = -1;
 
+            const WINS_KEY = 'miniArcade.connect4Wins';
+            let wins = 0;
+            try { wins = parseInt(localStorage.getItem(WINS_KEY), 10) || 0; } catch (error) { wins = 0; }
+            wins = clamp(wins, 0, 9);
+            const level = Math.min(10, wins + 1);
+            const skill = (level - 1) / 9;
+
+            function saveWins() {
+                try { localStorage.setItem(WINS_KEY, String(wins)); } catch (error) { /* storage can be unavailable */ }
+            }
+
             function drop(rowIndex, col, mark) {
                 for (let r = rows - 1; r >= 0; r--) {
                     if (!grid[r][col]) { grid[r][col] = mark; return r; }
@@ -1842,21 +1897,107 @@
                     const saved = grid;
                     grid = clone;
                     const r = drop(0, c, mark);
-                    const wins = r >= 0 && checkAt(r, c, mark);
+                    const isWin = r >= 0 && checkAt(r, c, mark);
                     grid = saved;
-                    if (wins) return c;
+                    if (isWin) return c;
                 }
-                const order = [3, 2, 4, 1, 5, 0, 6];
-                return order.find((c) => grid[0][c] === '') !== undefined ? order.find((c) => grid[0][c] === '') : -1;
+                return -1;
+            }
+
+            function scoreMove(col, mark) {
+                // Simulate move and score it. Higher is better for `mark`.
+                const saved = grid.map((row) => row.slice());
+                const r = drop(0, col, mark);
+                if (r < 0) return -Infinity;
+                let score = 0;
+                const center = Math.abs(col - 3);
+                score += (3 - center) * 2;
+                if (checkAt(r, col, mark)) score += 1000;
+
+                // Penalize moves that give the opponent an immediate win above.
+                const opp = mark === 'O' ? 'X' : 'O';
+                if (r - 1 >= 0) {
+                    grid[r - 1][col] = opp;
+                    if (checkAt(r - 1, col, opp)) score -= 900;
+                    grid[r - 1][col] = '';
+                }
+
+                // Reward creating threats / block opponent threats nearby.
+                const countLine = (rr, cc, dr, dc, who) => {
+                    let n = 0;
+                    for (let s = 1; s < 4; s++) {
+                        const nr = rr + dr * s;
+                        const nc = cc + dc * s;
+                        if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) break;
+                        if (grid[nr][nc] === who) n++; else if (grid[nr][nc]) { n = -99; break; } else break;
+                    }
+                    return Math.max(0, n);
+                };
+                const dirs = [[0, 1], [1, 0], [1, 1], [1, -1]];
+                for (const d of dirs) {
+                    const a = countLine(r, col, d[0], d[1], mark);
+                    const b = countLine(r, col, -d[0], -d[1], mark);
+                    if (a + b >= 2) score += (a + b) * 8;
+                }
+                // Also value blocking opponent's strong lines at this spot.
+                grid[r][col] = opp;
+                if (checkAt(r, col, opp)) score += 120;
+                grid[r][col] = mark;
+
+                grid = saved;
+                return score;
+            }
+
+            function pickAiMove() {
+                const valid = [];
+                for (let c = 0; c < cols; c++) if (!grid[0][c]) valid.push(c);
+                if (!valid.length) return -1;
+
+                // Low levels: random mistakes.
+                const randomChance = lerp(0.45, 0.02, skill);
+                if (Math.random() < randomChance) return pick(valid);
+
+                const win = findMove('O');
+                if (win >= 0) return win;
+                const block = findMove('X');
+                if (block >= 0 && Math.random() < lerp(0.45, 1, skill)) return block;
+
+                // Score-based choice.
+                let bestScore = -Infinity;
+                let bestCols = [];
+                for (const c of valid) {
+                    const s = scoreMove(c, 'O') + (Math.random() * lerp(10, 0.5, skill));
+                    if (s > bestScore) { bestScore = s; bestCols = [c]; }
+                    else if (s === bestScore) bestCols.push(c);
+                }
+
+                // At higher levels, do a tiny 2-ply check: avoid moves that let X win immediately next.
+                if (skill > 0.45) {
+                    const safe = bestCols.filter((c) => {
+                        const saved = grid.map((row) => row.slice());
+                        const r = drop(0, c, 'O');
+                        let ok = true;
+                        if (r >= 0) {
+                            const replyWin = findMove('X');
+                            if (replyWin >= 0) ok = false;
+                        }
+                        grid = saved;
+                        return ok;
+                    });
+                    if (safe.length) return pick(safe);
+                }
+                return pick(bestCols);
             }
 
             function resolve(result) {
-                api.setExtra('RESULT', result === 'X' ? 'WIN' : result === 'O' ? 'LOSE' : 'DRAW');
+                api.setExtra('CPU', 'LV ' + level + ' / 10');
                 resultTimer = 1.05;
                 if (result === 'X') {
                     api.addScore(150);
                     api.burst(api.W / 2, api.H / 2, pal.mint, 28);
                     api.sfx('win');
+                    wins = Math.min(9, wins + 1);
+                    saveWins();
                 } else if (result === 'O') {
                     api.burst(api.W / 2, api.H / 2, pal.coral, 18);
                     api.sfx('bad');
@@ -1875,9 +2016,11 @@
                 if (checkAt(row, col, mark)) resolve(mark);
                 else if (full()) resolve('draw');
                 else turn = mark === 'X' ? 'ai' : 'player';
-                if (turn === 'ai') aiTimer = 0.5;
+                if (turn === 'ai') aiTimer = lerp(0.55, 0.28, skill);
                 return true;
             }
+
+            api.setExtra('CPU', 'LV ' + level + ' / 10');
 
             return {
                 pointer(event) {
@@ -1902,11 +2045,8 @@
                     if (turn === 'ai') {
                         aiTimer -= dt;
                         if (aiTimer <= 0) {
-                            const block = findMove('X');
-                            const win = findMove('O');
-                            let choice = win >= 0 ? win : block >= 0 ? block : -1;
-                            if (choice < 0) choice = [3, 2, 4, 1, 5, 0, 6].find((c) => !grid[0][c]);
-                            if (choice !== undefined && choice >= 0) playMove(choice, 'O');
+                            const choice = pickAiMove();
+                            if (choice >= 0) playMove(choice, 'O');
                             else turn = 'player';
                         }
                     }
