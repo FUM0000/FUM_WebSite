@@ -654,7 +654,7 @@
                         </div>
 
                         <div class="caption grey--text mb-2">
-                          {{ width }} &times; {{ height }} px &middot; Memory: {{ outputMemoryLabel }} (RGBA) &middot; Download: {{ outputFileLabel }} &middot; {{ formatLabel }}<span v-if="selectedEffect === 'mono'"> &middot; {{ monoSourceLabel }}</span><br>
+                          {{ width }} &times; {{ height }} px &middot; Download size: {{ outputFileLabel }} &middot; {{ formatLabel }}<span v-if="selectedEffect === 'mono'"> &middot; {{ monoSourceLabel }}</span><br>
                           File: {{ outputFileName || 'untitled' }}.{{ format.split('/')[1] }}
                         </div>
 
@@ -847,7 +847,6 @@
           _animId: null,
           _renderPending: false,
           _sizeTimer: null,
-          _sizeToken: 0,
         };
       },
 
@@ -901,17 +900,9 @@
           var item = this.formats.find(function (f) { return f.value === this.format; }, this);
           return item ? item.text : this.format;
         },
-        // Uncompressed RGBA data of the exported image (width * height * 4 bytes).
-        outputMemoryBytes: function () {
-          var w = Number(this.width) || 0;
-          var h = Number(this.height) || 0;
-          return w * h * 4;
-        },
-        outputMemoryLabel: function () {
-          return this.formatBytes(this.outputMemoryBytes);
-        },
         outputFileLabel: function () {
-          if (!this.imagePreview || !this.outputFileBytes) return '\u2014';
+          if (!this.imagePreview) return '\u2014';
+          if (!this.outputFileBytes) return 'calculating\u2026';
           return this.formatBytes(this.outputFileBytes);
         },
         hasEffects: function () {
@@ -1076,7 +1067,6 @@
           this.cropAspect = 'original';
           this.outputFileName = '';
           this.outputFileBytes = 0;
-          this._sizeToken++;
           this.sourceName = '';
           this.sourceWidth = 0;
           this.sourceHeight = 0;
@@ -1127,33 +1117,35 @@
           return Math.max(0, Math.floor(base64.length * 3 / 4) - padding);
         },
 
-        // Encoded download size changes with JPEG quality, so sample the actual
-        // export output instead of relying on the uncompressed pixel size.
+        _updateOutputSizeFromPreview: function (scaleToOutput) {
+          if (!this.previewImage) { this.outputFileBytes = 0; return; }
+          var bytes = this._dataUrlBytes(this.previewImage);
+          if (!bytes) { this.outputFileBytes = 0; return; }
+          if (scaleToOutput) {
+            var el = this._renderer && this._renderer.domElement;
+            var outPixels = Math.max(1, (Number(this.width) || 0) * (Number(this.height) || 0));
+            var prePixels = el ? Math.max(1, el.width * el.height) : outPixels;
+            bytes = Math.round(bytes * outPixels / prePixels);
+          }
+          this.outputFileBytes = bytes;
+        },
+
+        // Re-encode the preview after quality/format changes, then read its size.
         _scheduleOutputSizeEstimate: function () {
           if (!this.originalImage || this.activeTool !== 'export') return;
           var self = this;
           if (this._sizeTimer) clearTimeout(this._sizeTimer);
           this._sizeTimer = setTimeout(function () {
             self._sizeTimer = null;
-            self._estimateOutputSize();
-          }, 250);
-        },
-
-        _estimateOutputSize: function () {
-          var self = this;
-          if (!this.originalImage || this.activeTool !== 'export') return;
-          var token = ++this._sizeToken;
-          this._exportDataUrl(function (dataUrl) {
-            if (token !== self._sizeToken) return;
-            self.outputFileBytes = self._dataUrlBytes(dataUrl);
-          });
+            if (!self.originalImage || self.activeTool !== 'export') return;
+            self._refreshPreview();
+          }, 150);
         },
 
         onFileSelected: function (file) {
           var self = this;
           if (file) {
             self.outputFileBytes = 0;
-            self._sizeToken++;
             var reader = new FileReader();
             reader.onload = function (e) {
               self.originalImage = e.target.result;
@@ -1193,7 +1185,6 @@
             self.sourceHeight = 0;
             self.outputFileName = '';
             self.outputFileBytes = 0;
-            self._sizeToken++;
             self.rotation = 0;
             self.cropAspect = 'original';
           }
@@ -1705,6 +1696,7 @@
               if (self._renderPending) {
                 self._renderer.render(self._scene, self._camera);
                 self.previewImage = self._renderer.domElement.toDataURL(self.format, self.quality / 100);
+                self._updateOutputSizeFromPreview(true);
                 self._renderPending = false;
               }
             }
@@ -1777,14 +1769,13 @@
           this.measureContainer();
         },
 
-        _refreshPreview: function (skipSizeEstimate) {
+        _refreshPreview: function () {
           this.measureContainer();
           if (this.useThreePreview) {
             this._renderShaderPreview();
           } else {
             this._renderStandardPreview();
           }
-          if (!skipSizeEstimate) this._scheduleOutputSizeEstimate();
         },
 
         _renderStandardPreview: function () {
@@ -1802,6 +1793,7 @@
             if (self.selectedEffect === 'mono') self._applyMonoFilter(ctx);
             else if (self.selectedEffect === 'posterize') self._applyPosterize(ctx);
             self.previewImage = c.toDataURL(self.format, self.quality / 100);
+            self._updateOutputSizeFromPreview(false);
             self.measureContainer();
           };
           img.src = self.originalImage;
@@ -1890,6 +1882,7 @@
           this._material.uniforms.uResolution.value.set(w * dpr, h * dpr);
           this._renderer.render(this._scene, this._camera);
           this.previewImage = this._renderer.domElement.toDataURL(this.format, this.quality / 100);
+          this._updateOutputSizeFromPreview(true);
           this._renderPending = false;
         },
 
@@ -1999,7 +1992,7 @@
           self._applyCornerMask(out);
           var data = out.toDataURL(self.format, self.quality / 100);
           self._renderer.setSize(curW, curH, false);
-          self._refreshPreview(true);
+          self._refreshPreview();
           callback.call(self, data);
         },
 
