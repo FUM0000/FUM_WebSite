@@ -654,7 +654,7 @@
                         </div>
 
                         <div class="caption grey--text mb-2">
-                          {{ width }} &times; {{ height }} px &middot; {{ formatLabel }}<span v-if="selectedEffect === 'mono'"> &middot; {{ monoSourceLabel }}</span><br>
+                          {{ width }} &times; {{ height }} px &middot; Memory: {{ outputMemoryLabel }} (RGBA) &middot; Download: {{ outputFileLabel }} &middot; {{ formatLabel }}<span v-if="selectedEffect === 'mono'"> &middot; {{ monoSourceLabel }}</span><br>
                           File: {{ outputFileName || 'untitled' }}.{{ format.split('/')[1] }}
                         </div>
 
@@ -777,6 +777,7 @@
           posterizeLevels: 4,
           cornerRadius: 0,
           copyStatus: '',
+          outputFileBytes: 0,
           format: 'image/png',
           formats: [
             { text: 'PNG', value: 'image/png' },
@@ -845,6 +846,8 @@
           _texture: null,
           _animId: null,
           _renderPending: false,
+          _sizeTimer: null,
+          _sizeToken: 0,
         };
       },
 
@@ -897,6 +900,19 @@
         formatLabel: function () {
           var item = this.formats.find(function (f) { return f.value === this.format; }, this);
           return item ? item.text : this.format;
+        },
+        // Uncompressed RGBA data of the exported image (width * height * 4 bytes).
+        outputMemoryBytes: function () {
+          var w = Number(this.width) || 0;
+          var h = Number(this.height) || 0;
+          return w * h * 4;
+        },
+        outputMemoryLabel: function () {
+          return this.formatBytes(this.outputMemoryBytes);
+        },
+        outputFileLabel: function () {
+          if (!this.imagePreview || !this.outputFileBytes) return '\u2014';
+          return this.formatBytes(this.outputFileBytes);
         },
         hasEffects: function () {
           return this.selectedEffect !== 'none' || !!this.brightness || !!this.contrast ||
@@ -1001,6 +1017,10 @@
           }
           this._refreshPreview();
         },
+        quality: function () { this._scheduleOutputSizeEstimate(); },
+        format: function () { this._scheduleOutputSizeEstimate(); },
+        cornerRadius: function () { this._scheduleOutputSizeEstimate(); },
+        rotation: function () { this._scheduleOutputSizeEstimate(); },
         brightness: function () { this._onAdjustmentChange(); },
         contrast: function () { this._onAdjustmentChange(); },
         saturation: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
@@ -1019,6 +1039,7 @@
         activeTool: function () {
           var scroller = this.$refs.editScroll;
           if (scroller) scroller.scrollTop = 0;
+          if (this.activeTool === 'export') this._scheduleOutputSizeEstimate();
         },
         glitchIntensity: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
         glitchFrequency: function () { this._syncShaderUniforms(); this.requestShaderRender(); },
@@ -1054,6 +1075,8 @@
           this.stitchImages = [];
           this.cropAspect = 'original';
           this.outputFileName = '';
+          this.outputFileBytes = 0;
+          this._sizeToken++;
           this.sourceName = '';
           this.sourceWidth = 0;
           this.sourceHeight = 0;
@@ -1073,6 +1096,7 @@
 
       beforeDestroy: function () {
         if (this._animId) cancelAnimationFrame(this._animId);
+        if (this._sizeTimer) clearTimeout(this._sizeTimer);
         window.removeEventListener('resize', this.onResize);
         this._stopCompareDrag();
         if (this._renderer) this._renderer.dispose();
@@ -1084,9 +1108,52 @@
         //  FILE HANDLING
         // ========================
 
+        formatBytes: function (bytes) {
+          if (!bytes || bytes < 0) return '0 B';
+          if (bytes < 1024) return bytes + ' B';
+          if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+          if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+          return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+        },
+
+        _dataUrlBytes: function (dataUrl) {
+          if (!dataUrl) return 0;
+          var comma = dataUrl.indexOf(',');
+          if (comma < 0) return 0;
+          var base64 = dataUrl.substring(comma + 1);
+          var padding = 0;
+          if (base64.slice(-2) === '==') padding = 2;
+          else if (base64.slice(-1) === '=') padding = 1;
+          return Math.max(0, Math.floor(base64.length * 3 / 4) - padding);
+        },
+
+        // Encoded download size changes with JPEG quality, so sample the actual
+        // export output instead of relying on the uncompressed pixel size.
+        _scheduleOutputSizeEstimate: function () {
+          if (!this.originalImage || this.activeTool !== 'export') return;
+          var self = this;
+          if (this._sizeTimer) clearTimeout(this._sizeTimer);
+          this._sizeTimer = setTimeout(function () {
+            self._sizeTimer = null;
+            self._estimateOutputSize();
+          }, 250);
+        },
+
+        _estimateOutputSize: function () {
+          var self = this;
+          if (!this.originalImage || this.activeTool !== 'export') return;
+          var token = ++this._sizeToken;
+          this._exportDataUrl(function (dataUrl) {
+            if (token !== self._sizeToken) return;
+            self.outputFileBytes = self._dataUrlBytes(dataUrl);
+          });
+        },
+
         onFileSelected: function (file) {
           var self = this;
           if (file) {
+            self.outputFileBytes = 0;
+            self._sizeToken++;
             var reader = new FileReader();
             reader.onload = function (e) {
               self.originalImage = e.target.result;
@@ -1125,6 +1192,8 @@
             self.sourceWidth = 0;
             self.sourceHeight = 0;
             self.outputFileName = '';
+            self.outputFileBytes = 0;
+            self._sizeToken++;
             self.rotation = 0;
             self.cropAspect = 'original';
           }
@@ -1650,6 +1719,7 @@
 
         requestShaderRender: function () {
           this._renderPending = true;
+          this._scheduleOutputSizeEstimate();
         },
 
         // Adjustments are CSS-driven in Color Adjust mode, but need a canvas
@@ -1707,13 +1777,14 @@
           this.measureContainer();
         },
 
-        _refreshPreview: function () {
+        _refreshPreview: function (skipSizeEstimate) {
           this.measureContainer();
           if (this.useThreePreview) {
             this._renderShaderPreview();
           } else {
             this._renderStandardPreview();
           }
+          if (!skipSizeEstimate) this._scheduleOutputSizeEstimate();
         },
 
         _renderStandardPreview: function () {
@@ -1928,7 +1999,7 @@
           self._applyCornerMask(out);
           var data = out.toDataURL(self.format, self.quality / 100);
           self._renderer.setSize(curW, curH, false);
-          self._refreshPreview();
+          self._refreshPreview(true);
           callback.call(self, data);
         },
 
