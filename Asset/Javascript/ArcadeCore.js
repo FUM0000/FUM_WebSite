@@ -241,7 +241,17 @@
             catch (error) { /* storage can be unavailable */ }
         }
 
+        persistBest() {
+            if (!this.active) return;
+            const value = Math.floor(this.score);
+            if (value > this.readBest(this.active)) {
+                this.best = Math.max(this.best, value);
+                this.writeBest(this.active, value);
+            }
+        }
+
         start(id, autoPlay) {
+            this.persistBest();
             const def = (window.MiniArcade.games || []).find((item) => item.id === id);
             if (!def) return;
             this.def = def;
@@ -289,6 +299,7 @@
         }
 
         exit() {
+            this.persistBest();
             this.active = null;
             this.def = null;
             this.game = null;
@@ -302,11 +313,8 @@
             if (this.status !== 'playing') return;
             this.status = 'over';
             this.reason = reason || 'GAME OVER';
-            if (this.score > this.best) {
-                this.best = Math.floor(this.score);
-                this.score = this.best;
-                this.writeBest(this.active, this.best);
-            }
+            this.persistBest();
+            this.best = Math.max(this.best, this.readBest(this.active));
             this.burst(this.W / 2, this.H / 2, this.def ? this.def.accent : PAL.mint, 34, { speed: 240 });
             this.sfx('over');
             this.emit(true);
@@ -488,6 +496,7 @@
         }
 
         destroy() {
+            this.persistBest();
             this.destroyed = true;
             cancelAnimationFrame(this.raf);
             this.canvas.removeEventListener('pointerdown', this.onDown);

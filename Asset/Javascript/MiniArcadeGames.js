@@ -462,12 +462,12 @@
     addGame({
         id: 'pong',
         title: 'PONG DUEL',
-        short: 'First to seven takes the crown.',
+        short: 'First to seven. Win and the CPU levels up.',
         category: 'ARCADE',
         icon: '◐',
         accent: pal.violet,
         accentRgb: '183,156,255',
-        description: 'A sharp little duel against a slightly imperfect computer opponent.',
+        description: 'A sharp duel against a computer that gets faster and sharper every time you win. Level 10 is the limit and wants to stay there.',
         controls: 'Mouse / finger · W / S or arrows to move',
         lives: 1,
         touch: true,
@@ -476,21 +476,64 @@
             const pw = 14;
             const ph = 92;
             const player = { y: api.H / 2 - ph / 2 };
-            const ai = { y: api.H / 2 - ph / 2 };
+            const ai = { y: api.H / 2 - ph / 2, aim: api.H / 2, clock: 0, offset: 0 };
             const ball = { x: api.W / 2, y: api.H / 2, vx: 330, vy: 190, r: 9 };
             const trail = [];
             let mine = 0;
             let theirs = 0;
 
-            function serve(direction) {
-                ball.x = api.W / 2;
-                ball.y = api.H / 2;
-                ball.vx = direction * rand(300, 360);
-                ball.vy = rand(-210, 210);
-                trail.length = 0;
+            // Every win raises the CPU one level, up to level 10. The level is
+            // kept between visits so the duel keeps getting tougher.
+            const WINS_KEY = 'miniArcade.pongWins';
+            let wins = 0;
+            try { wins = parseInt(localStorage.getItem(WINS_KEY), 10) || 0; } catch (error) { wins = 0; }
+            wins = clamp(wins, 0, 9);
+            const level = Math.min(10, wins + 1);
+            const skill = (level - 1) / 9;
+            const aiSpeed = lerp(280, 720, skill);
+            const aiReaction = lerp(0.36, 0.08, skill);
+            const aiMiss = lerp(0.5, 0.14, skill);
+            const aiAngle = lerp(300, 430, skill);
+
+            function saveWins() {
+                try { localStorage.setItem(WINS_KEY, String(wins)); } catch (error) { /* storage can be unavailable */ }
             }
 
-            api.setExtra('MATCH', '0 : 0');
+            function aimY() {
+                if (ball.vx <= 0) return api.H / 2;
+                const targetX = api.W - 24 - pw - ball.r;
+                const time = (targetX - ball.x) / ball.vx;
+                const minY = 10 + ball.r;
+                const maxY = api.H - 10 - ball.r;
+                const span = maxY - minY;
+                let y = ball.y + ball.vy * time - minY;
+                y = ((y % (span * 2)) + span * 2) % (span * 2);
+                return y <= span ? minY + y : minY + span * 2 - y;
+            }
+
+            function rollOffset() {
+                ai.offset = Math.random() < aiMiss
+                    ? (Math.random() < 0.5 ? -1 : 1) * rand(60, 110)
+                    : rand(-12, 12);
+            }
+
+            function moveToward(current, target, maxStep) {
+                if (current < target) return Math.min(current + maxStep, target);
+                return Math.max(current - maxStep, target);
+            }
+
+            function serve(direction) {
+                ball.x = api.W / 2;
+                ball.y = api.H / 2 + rand(-60, 60);
+                ball.vx = direction * (rand(330, 390) + skill * 90);
+                ball.vy = rand(-210, 210);
+                trail.length = 0;
+                ai.clock = aiReaction;
+                ai.aim = api.H / 2;
+                rollOffset();
+            }
+
+            api.setExtra('MATCH', '0 : 0 · LV' + level);
 
             return {
                 pointer(event) {
@@ -500,9 +543,14 @@
                     if (api.keys.has('ArrowUp') || api.keys.has('w') || api.keys.has('W')) player.y -= 480 * dt;
                     if (api.keys.has('ArrowDown') || api.keys.has('s') || api.keys.has('S')) player.y += 480 * dt;
                     player.y = clamp(player.y, 8, api.H - ph - 8);
-                    const error = Math.sin(api.elapsed * 1.6) * 26 + (theirs > mine ? 16 : -8);
-                    const target = clamp(ball.y + error - ph / 2, 8, api.H - ph - 8);
-                    ai.y = lerp(ai.y, target, clamp(dt * 3.2, 0, 1));
+
+                    ai.clock += dt;
+                    if (ai.clock >= aiReaction) {
+                        ai.clock = 0;
+                        ai.aim = aimY() + (ball.vx > 0 ? ai.offset : ai.offset * 0.35);
+                    }
+                    const chase = ball.vx > 0 ? aiSpeed : aiSpeed * 0.55;
+                    ai.y = clamp(moveToward(ai.y, ai.aim - ph / 2, chase * dt), 8, api.H - ph - 8);
 
                     trail.push({ x: ball.x, y: ball.y, life: 0.35 });
                     if (trail.length > 14) trail.shift();
@@ -516,33 +564,39 @@
                         ball.y >= player.y && ball.y <= player.y + ph) {
                         ball.x = pw + 24 + ball.r;
                         const offset = (ball.y - (player.y + ph / 2)) / (ph / 2);
-                        ball.vx = Math.abs(ball.vx) * 1.035;
+                        ball.vx = Math.min(920, Math.abs(ball.vx) * 1.035);
                         ball.vy = offset * 340;
+                        rollOffset();
                         api.sfx('pop');
                     }
                     if (ball.vx > 0 && ball.x + ball.r >= api.W - 24 - pw && ball.x < api.W - 10 &&
                         ball.y >= ai.y && ball.y <= ai.y + ph) {
                         ball.x = api.W - 24 - pw - ball.r;
                         const offset = (ball.y - (ai.y + ph / 2)) / (ph / 2);
-                        ball.vx = -Math.abs(ball.vx) * 1.035;
-                        ball.vy = offset * 340;
+                        ball.vx = -Math.min(920, Math.abs(ball.vx) * 1.035);
+                        ball.vy = offset * aiAngle;
                         api.sfx('pop');
                     }
                     if (ball.x < -20) {
                         theirs++;
-                        api.setExtra('MATCH', mine + ' : ' + theirs);
+                        api.setExtra('MATCH', mine + ' : ' + theirs + ' · LV' + level);
                         api.sfx('bad');
                         serve(1);
                     } else if (ball.x > api.W + 20) {
                         mine++;
                         api.setScore(mine);
-                        api.setExtra('MATCH', mine + ' : ' + theirs);
+                        api.setExtra('MATCH', mine + ' : ' + theirs + ' · LV' + level);
                         api.burst(api.W - 60, ball.y, pal.violet, 20);
                         api.sfx('good');
                         serve(-1);
                     }
-                    if (mine >= 7) api.end('YOU WIN');
-                    else if (theirs >= 7) api.end('AI WINS');
+                    if (mine >= 7) {
+                        wins = Math.min(9, wins + 1);
+                        saveWins();
+                        api.end(level >= 10 ? 'YOU WIN · MAX CPU' : 'YOU WIN · CPU LV ' + Math.min(10, wins + 1));
+                    } else if (theirs >= 7) {
+                        api.end('AI WINS · CPU LV ' + level);
+                    }
                 },
                 draw(ctx) {
                     g.line(ctx, api.W / 2, 12, api.W / 2, api.H - 12, 'rgba(255,255,255,0.16)', 2, [10, 14]);
@@ -561,6 +615,8 @@
                     ctx.restore();
                     g.text(ctx, 'YOU', 30, 40, { size: 15, color: pal.mint, weight: 800 });
                     g.text(ctx, 'CPU', api.W - 30, 40, { size: 15, color: pal.coral, weight: 800, align: 'right' });
+                    g.text(ctx, mine + ' : ' + theirs, api.W / 2, 42, { size: 22, color: pal.paper, weight: 800, align: 'center' });
+                    g.text(ctx, 'CPU LV ' + level + ' / 10', api.W / 2, 64, { size: 12, color: pal.muted, weight: 700, align: 'center' });
                 }
             };
         }
