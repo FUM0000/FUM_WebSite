@@ -92,6 +92,7 @@
 
             get UI_Home() { return this._UI_Home; }
             get UI_Music() { return this._UI_Music; }
+            get Score() { return this._Score; }
 
             constructor() { super(Scene, Renderer); }
 
@@ -331,10 +332,20 @@
             _Distance_Generate = this._DISTANCE_START;
             _Point = 10;
             _Point_High = 15;
+            _Point_Shift = 20;
             _Color = 0xCF0000;
-            _Color_High = 0x8B0000;
+            _Color_High = 0xCF0000;
+            _Color_Shift = 0x8E24AA;
             _Height_Low = 0.05;
             _Height_High = 0.5;
+
+            _SCORE_FOR_SHIFT = 100;
+            _SHIFT_CHANCE = 0.2;
+            _Distance_Shift_Last = -100;
+            _DISTANCE_SHIFT_INTERVAL = 20;
+            _DISTANCE_SHIFT_CHECK = 12;
+            _DISTANCE_SHIFT_TRIGGER = 4.5;
+            _TIME_SHIFT_MOVE = 0.4;
 
             _PATTERNS = [
                 [["HIGH", 5.0]],
@@ -372,6 +383,10 @@
                     mesh.scale.set(1, 0.1, 0.02);
                     mesh.userData.Type = "LOW";
                     mesh.userData.Scored = false;
+                    mesh.userData.Was_Shift = false;
+                    mesh.userData.Shift_Checked = false;
+                    mesh.userData.Move_Started = false;
+                    mesh.userData.Move_Timer = 0;
 
                     if (i < this._NUMBER_TUTORIAL) {
                         mesh.position.set(0, this._Height_Low, (i + 1) * this._DISTANCE_START);
@@ -390,8 +405,8 @@
                 const pattern = this.#Next_Pattern();
                 const mesh = this._List[_index];
 
-                this.#Set_Type(_index, pattern[0]);
                 this._Distance_Generate += pattern[1];
+                this.#Set_Type(_index, pattern[0]);
                 mesh.position.z = this._Distance_Generate;
                 mesh.userData.Scored = false;
             }
@@ -400,6 +415,7 @@
                 this._Pattern_Index = 0;
                 this._Pattern_Cursor = 0;
                 this._Pattern = null;
+                this._Distance_Shift_Last = -100;
 
                 for (let i = 0; i < this._NUMBER; i++) {
                     if (i < this._NUMBER_TUTORIAL) {
@@ -425,8 +441,64 @@
                 const is_high = _type == "HIGH";
 
                 mesh.userData.Type = _type;
+                mesh.userData.Was_Shift = false;
+                mesh.userData.Shift_Checked = false;
+                mesh.userData.Move_Started = false;
+                mesh.userData.Move_Timer = 0;
                 mesh.position.y = is_high ? this._Height_High : this._Height_Low;
                 mesh.material.color.setHex(is_high ? this._Color_High : this._Color);
+            }
+            #Try_Shift(_mesh) {
+                if (_mesh.userData.Shift_Checked) return;
+
+                const distance = _mesh.position.z - Cat.Position.z;
+                if (distance > this._DISTANCE_SHIFT_CHECK) return;
+                if (distance <= this._DISTANCE_SHIFT_TRIGGER) {
+                    _mesh.userData.Shift_Checked = true;
+                    return;
+                }
+                if (Manager.Score < this._SCORE_FOR_SHIFT) return;
+
+                _mesh.userData.Shift_Checked = true;
+                if (_mesh.position.z - this._Distance_Shift_Last >= this._DISTANCE_SHIFT_INTERVAL
+                    && Math.random() < this._SHIFT_CHANCE) {
+                    this.#Set_Shift(_mesh, _mesh.userData.Type);
+                    this._Distance_Shift_Last = _mesh.position.z;
+                }
+            }
+            #Set_Shift(_mesh, _type) {
+                const is_high = _type == "HIGH";
+
+                _mesh.userData.Type = "SHIFT";
+                _mesh.userData.Target_Type = is_high ? "LOW" : "HIGH";
+                _mesh.userData.Start_Y = is_high ? this._Height_High : this._Height_Low;
+                _mesh.userData.Target_Y = is_high ? this._Height_Low : this._Height_High;
+                _mesh.userData.Was_Shift = true;
+                _mesh.userData.Shift_Checked = true;
+                _mesh.userData.Move_Started = false;
+                _mesh.userData.Move_Timer = 0;
+                _mesh.position.y = _mesh.userData.Start_Y;
+                _mesh.material.color.setHex(this._Color_Shift);
+            }
+            #Update_Shift(_mesh) {
+                if (_mesh.userData.Type != "SHIFT") return;
+
+                const distance = _mesh.position.z - Cat.Position.z;
+                if (!_mesh.userData.Move_Started) {
+                    if (distance > this._DISTANCE_SHIFT_TRIGGER) return;
+                    _mesh.userData.Move_Started = true;
+                    _mesh.userData.Move_Timer = 0;
+                }
+
+                _mesh.userData.Move_Timer += FC_Environment.TIME_DELTA;
+                const t = Math.min(1, _mesh.userData.Move_Timer / this._TIME_SHIFT_MOVE);
+                const eased = t * t * (3 - 2 * t);
+                _mesh.position.y = THREE.MathUtils.lerp(_mesh.userData.Start_Y, _mesh.userData.Target_Y, eased);
+
+                if (t >= 1 || distance < 0.5) {
+                    _mesh.userData.Type = _mesh.userData.Target_Type;
+                    _mesh.position.y = _mesh.userData.Target_Y;
+                }
             }
 
             #Check_Cat() {
@@ -436,20 +508,18 @@
                     if (mesh.position.z < Cat.Position.z - 10) {
                         this.#Place(i);
                     }
+                    this.#Try_Shift(mesh);
+                    this.#Update_Shift(mesh);
+
                     if (Cat.Position.z > mesh.position.z - 0.2 && Cat.Position.z < mesh.position.z + 0.24) {
-                        if (mesh.userData.Type == "HIGH") {
-                            if (Cat.Position.y > 0.14) Manager.GameOver();
-                            else if (!mesh.userData.Scored) {
-                                Manager.Add_Score(this._Point_High);
-                                mesh.userData.Scored = true;
-                            }
-                        }
-                        else {
-                            if (!Cat.Flag_Jumping) Manager.GameOver();
-                            else if (!mesh.userData.Scored) {
-                                Manager.Add_Score(this._Point);
-                                mesh.userData.Scored = true;
-                            }
+                        const is_high = mesh.userData.Type == "HIGH";
+                        const hit = is_high ? Cat.Position.y > 0.14 : !Cat.Flag_Jumping;
+
+                        if (hit) Manager.GameOver();
+                        else if (!mesh.userData.Scored) {
+                            const point = mesh.userData.Was_Shift ? this._Point_Shift : (is_high ? this._Point_High : this._Point);
+                            Manager.Add_Score(point);
+                            mesh.userData.Scored = true;
                         }
                     }
                 }
