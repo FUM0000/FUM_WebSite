@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="author" content="F U M">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-B89KY0993B"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { dataLayer.push(arguments); }
+        gtag('js', new Date());
+        gtag('config', 'G-B89KY0993B');
+    </script>
+
+    <link rel="icon" type="image/x-icon" href="Asset/Image/favicon.ico">
+    <link rel="apple-touch-icon" sizes="180x180" href="Asset/Image/Icon_1_2.png">
+    <link href="Asset/CSS/Common.css?v=1.5" rel="stylesheet" />
+    <link href="Asset/CSS/NeuralGames.css?v=1.0" rel="stylesheet" />
+
+    <title>Gradient Billiards</title>
+    <meta name="description" content="Place a target and watch a tiny neural network learn the shot by gradient descent. Its physics gradient comes from finite differences, its weights from backpropagation.">
+    <link rel="canonical" href="https://fum0000.github.io/FUM_WebSite/Game_GradientBilliards.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="FUM Website">
+    <meta property="og:title" content="Gradient Billiards">
+    <meta property="og:description" content="Place a target and watch a tiny neural network learn the shot by gradient descent. Its physics gradient comes from finite differences, its weights from backpropagation.">
+    <meta property="og:url" content="https://fum0000.github.io/FUM_WebSite/Game_GradientBilliards.html">
+    <meta property="og:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
+    <meta property="og:locale" content="en_US">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Gradient Billiards">
+    <meta name="twitter:description" content="Place a target and watch a tiny neural network learn the shot by gradient descent. Its physics gradient comes from finite differences, its weights from backpropagation.">
+    <meta name="twitter:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
+    <meta name="robots" content="index, follow">
+
+    <style>
+        [v-cloak] {
+            display: none;
+        }
+
+        .gb-side {
+            padding: 2px 4px 4px;
+        }
+
+        .gb-phase-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 8px;
+        }
+
+        .gb-message {
+            flex: 1;
+            min-width: 130px;
+            line-height: 1.45;
+            color: #78909c;
+        }
+
+        .gb-score-row {
+            display: flex;
+            align-items: flex-end;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .gb-net {
+            color: #1565c0;
+        }
+
+        .gb-you {
+            color: #ef6c00;
+        }
+
+        .gb-sep {
+            font-size: 1.6rem;
+            font-weight: 700;
+            line-height: 1;
+            color: #b0bec5;
+        }
+    </style>
+</head>
+
+<body>
+    <h1 style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">Gradient Billiards</h1>
+
+    <v-app id="App" v-cloak>
+        <template>
+            <main-system-bar :drawer="Drawer" @change-drawer="ChangeDrawer">Game &gt; AI &gt; Gradient Billiards</main-system-bar>
+
+            <v-main id="Main">
+                <transition name="Fade_Page">
+                    <v-container v-show="Ready_Page" fluid class="pa-4 pa-md-6">
+                        <v-row justify="center">
+                            <v-col cols="12" lg="10" xl="9">
+                                <v-card elevation="10" class="pa-2 pa-md-4">
+                                    <v-row>
+                                        <v-col cols="12" md="8">
+                                            <div class="ng-stage">
+                                                <canvas ref="canvas" id="GradientCanvas" class="ng-canvas"
+                                                    aria-label="Gradient Billiards table. Click the table to place the target, then press SHOOT. The network draws fading ghost trajectories while it descends the loss landscape."></canvas>
+
+                                                <div class="ng-overlay" v-if="hud.phase === 'idle'">
+                                                    <div class="ng-overlay-inner">
+                                                        <div class="ng-kicker">GRADIENT-DESCENT EXPERIMENT</div>
+                                                        <div class="ng-title">GRADIENT BILLIARDS</div>
+                                                        <p class="ng-lead">
+                                                            The AI's shot is produced by a small MLP trained with backpropagation.
+                                                            Its physics gradient is estimated by finite differences: the network nudges
+                                                            angle and power, re-simulates the table, and measures how the miss distance changes.
+                                                        </p>
+                                                        <ul class="ng-rules">
+                                                            <li><strong>Place</strong> — click anywhere inside the table to put the target where you want it.</li>
+                                                            <li><strong>Shoot</strong> — press SHOOT and watch the ghost trajectories get closer as the loss drops.</li>
+                                                            <li><strong>Score</strong> — every AI miss scores a point for you. A hit scores for the network.</li>
+                                                            <li><strong>Win</strong> — first to 5 points takes the match. The network keeps its weights between visits.</li>
+                                                        </ul>
+                                                        <div class="ng-meta">
+                                                            <span>RECORD <strong>{{ hud.wins }}W · {{ hud.losses }}L</strong></span>
+                                                            <span>NETWORK <strong>{{ hud.loaded ? 'LOADED' : 'NEW' }}</strong></span>
+                                                            <span>AI ACCURACY <strong>{{ accuracyText }}</strong></span>
+                                                        </div>
+                                                        <v-btn x-large color="primary" @click="start">
+                                                            <v-icon left>mdi-play</v-icon>START MATCH
+                                                        </v-btn>
+                                                        <div class="ng-small">Click the table to place the target · SHOOT runs up to 48 gradient steps · First to 5 wins</div>
+                                                    </div>
+                                                </div>
+
+                                                <div class="ng-overlay" v-if="hud.phase === 'result'">
+                                                    <div class="ng-overlay-inner">
+                                                        <div class="ng-kicker">ROUND {{ hud.round + 1 }} COMPLETE</div>
+                                                        <div class="ng-title" :class="{ 'ng-bad': !hud.hit }">{{ hud.hit ? 'HIT' : 'MISS' }}</div>
+                                                        <div class="ng-final">{{ hud.aiScore }} : {{ hud.youScore }}</div>
+                                                        <div class="ng-sub">NETWORK · YOU</div>
+                                                        <div class="ng-final-grid mt-3">
+                                                            <div><span>Miss distance</span><strong>{{ missText }}</strong></div>
+                                                            <div><span>Round</span><strong>{{ hud.round + 1 }}</strong></div>
+                                                            <div><span>AI accuracy</span><strong>{{ accuracyText }}</strong></div>
+                                                            <div><span>Score</span><strong>{{ hud.aiScore }} / {{ hud.youScore }}</strong></div>
+                                                        </div>
+                                                        <p class="ng-lead">{{ hud.message }}</p>
+                                                        <div class="ng-actions">
+                                                            <v-btn x-large color="primary" @click="next">
+                                                                <v-icon left>mdi-arrow-right</v-icon>NEXT ROUND
+                                                            </v-btn>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div class="ng-overlay" v-if="hud.phase === 'over'">
+                                                    <div class="ng-overlay-inner">
+                                                        <div class="ng-kicker">MATCH COMPLETE</div>
+                                                        <div class="ng-title" :class="{ 'ng-bad': networkWon }">{{ networkWon ? 'NETWORK WINS' : 'YOU WIN' }}</div>
+                                                        <div class="ng-final">{{ hud.aiScore }} : {{ hud.youScore }}</div>
+                                                        <div class="ng-sub">NETWORK · YOU</div>
+                                                        <div class="ng-final-grid mt-3">
+                                                            <div><span>Rounds</span><strong>{{ hud.round + 1 }}</strong></div>
+                                                            <div><span>AI shots</span><strong>{{ hud.aiShots }}</strong></div>
+                                                            <div><span>AI accuracy</span><strong>{{ accuracyText }}</strong></div>
+                                                            <div><span>Miss distance</span><strong>{{ missText }}</strong></div>
+                                                            <div><span>Record</span><strong>{{ hud.wins }}W · {{ hud.losses }}L</strong></div>
+                                                            <div><span>Network</span><strong>{{ hud.loaded ? 'LOADED' : 'FRESH' }}</strong></div>
+                                                        </div>
+                                                        <p class="ng-lead">{{ hud.message }}</p>
+                                                        <div class="ng-actions">
+                                                            <v-btn x-large color="primary" @click="start">
+                                                                <v-icon left>mdi-restart</v-icon>NEW MATCH
+                                                            </v-btn>
+                                                            <v-btn x-large outlined @click="showResetDialog = true">
+                                                                <v-icon left>mdi-brain</v-icon>RESET NETWORK
+                                                            </v-btn>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div class="ng-legend">
+                                                <span><i style="background:#ffd166"></i>Target</span>
+                                                <span><i style="background:#50e3ff"></i>Gradient ghost trajectory</span>
+                                                <span><i style="background:#6ee7a8"></i>Closest approach (hit)</span>
+                                                <span><i style="background:#ff8095"></i>Closest approach (miss)</span>
+                                            </div>
+                                        </v-col>
+
+                                        <v-col cols="12" md="4">
+                                            <div class="gb-side">
+                                                <div class="gb-phase-row">
+                                                    <v-chip small label dark :color="phaseColor">{{ phaseLabel }}</v-chip>
+                                                    <div class="gb-message ng-sub">{{ hud.message }}</div>
+                                                </div>
+
+                                                <div class="gb-score-row">
+                                                    <div>
+                                                        <div class="ng-label">NETWORK</div>
+                                                        <div class="ng-big gb-net">{{ hud.aiScore }}</div>
+                                                    </div>
+                                                    <div class="gb-sep">:</div>
+                                                    <div>
+                                                        <div class="ng-label">YOU</div>
+                                                        <div class="ng-big gb-you">{{ hud.youScore }}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div class="ng-label">ROUND</div>
+                                                        <div class="ng-big">{{ roundText }}</div>
+                                                    </div>
+                                                </div>
+
+                                                <div class="ng-chips">
+                                                    <span class="ng-chip">AI ACCURACY <strong>{{ accuracyText }}</strong></span>
+                                                    <span class="ng-chip">MISS <strong>{{ missText }}</strong></span>
+                                                    <span class="ng-chip">THINK <strong>{{ hud.thinkStep }} / {{ hud.thinkMax }}</strong></span>
+                                                    <span class="ng-chip">RECORD <strong>{{ hud.wins }}W · {{ hud.losses }}L</strong></span>
+                                                </div>
+
+                                                <v-progress-linear v-if="hud.phase === 'thinking'" :value="thinkPct" height="6" rounded
+                                                    color="cyan" background-color="grey lighten-3" class="mt-2"></v-progress-linear>
+
+                                                <div v-if="hud.phase === 'placing'" class="mt-3">
+                                                    <div class="ng-label mb-1">TARGET INFO</div>
+                                                    <div class="ng-stat-row">
+                                                        <span>Target position</span>
+                                                        <strong>Click the table to set it</strong>
+                                                    </div>
+                                                    <div class="ng-stat-row">
+                                                        <span>Minimum distance from cue</span>
+                                                        <strong>170 px</strong>
+                                                    </div>
+                                                    <div class="ng-sub mt-1">
+                                                        Place a tricky target, then press SHOOT. The network will try to solve it by gradient descent.
+                                                    </div>
+                                                    <v-btn block color="primary" class="mt-3" @click="shoot">
+                                                        <v-icon left>mdi-play</v-icon>SHOOT
+                                                    </v-btn>
+                                                    <v-btn block text small class="mt-1" @click="randomizeTarget">
+                                                        <v-icon left small>mdi-dice-3-outline</v-icon>Randomize target
+                                                    </v-btn>
+                                                </div>
+
+                                                <div v-else-if="hud.phase === 'thinking'" class="mt-3">
+                                                    <div class="ng-label mb-1">DESCENDING THE LOSS LANDSCAPE</div>
+                                                    <div class="ng-stat-row">
+                                                        <span>Gradient step</span>
+                                                        <strong>{{ hud.thinkStep }} / {{ hud.thinkMax }}</strong>
+                                                    </div>
+                                                    <div class="ng-stat-row">
+                                                        <span>Current miss distance</span>
+                                                        <strong>{{ missText }}</strong>
+                                                    </div>
+                                                    <div class="ng-sub mt-1">
+                                                        Each ghost is a fresh shot after one finite-difference gradient step and one backprop update.
+                                                    </div>
+                                                </div>
+
+                                                <div v-else-if="hud.phase === 'shot'" class="mt-3">
+                                                    <div class="ng-label mb-1">FIRING</div>
+                                                    <div class="ng-sub">The final trajectory is playing out on the table.</div>
+                                                </div>
+
+                                                <div v-else class="mt-3">
+                                                    <div class="ng-stat-row">
+                                                        <span>Status</span>
+                                                        <strong>{{ statusText }}</strong>
+                                                    </div>
+                                                </div>
+
+                                                <v-divider class="my-3"></v-divider>
+
+                                                <div class="ng-label mb-1">MODEL</div>
+                                                <div class="ng-stat-row">
+                                                    <span>Architecture</span>
+                                                    <strong>4 · 20 · 20 · 2 MLP</strong>
+                                                </div>
+                                                <div class="ng-stat-row">
+                                                    <span>Training</span>
+                                                    <strong>Backprop + Adam</strong>
+                                                </div>
+                                                <div class="ng-stat-row">
+                                                    <span>Physics gradient</span>
+                                                    <strong>Finite differences</strong>
+                                                </div>
+                                                <div class="ng-stat-row">
+                                                    <span>Network memory</span>
+                                                    <strong>{{ hud.loaded ? 'Loaded from browser' : 'Fresh weights' }}</strong>
+                                                </div>
+
+                                                <v-btn text small class="mt-3" @click="showResetDialog = true">
+                                                    <v-icon left small>mdi-brain</v-icon>Reset network
+                                                </v-btn>
+
+                                                <v-alert dense text type="info" class="mt-3 ng-help">
+                                                    Each step nudges angle and power, re-simulates the table, and measures how the miss
+                                                    distance changes (a finite-difference physics gradient). That gradient steps the shot,
+                                                    and backpropagation trains the network to reproduce the improved shot for this target.
+                                                    The fading ghosts are those steps — each one should shrink the miss.
+                                                </v-alert>
+                                            </div>
+                                        </v-col>
+                                    </v-row>
+                                </v-card>
+                            </v-col>
+                        </v-row>
+                    </v-container>
+                </transition>
+            </v-main>
+
+            <main-navigation :drawer="Drawer" @change-drawer="ChangeDrawer"></main-navigation>
+            <main-footer></main-footer>
+        </template>
+
+        <v-dialog v-model="showResetDialog" max-width="460">
+            <v-card>
+                <v-card-title class="text-h6">Reset network?</v-card-title>
+                <v-card-text>
+                    This deletes the trained shot weights and the win/loss record stored in this browser. The network
+                    will start fresh from random weights and the match score is cleared.
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer></v-spacer>
+                    <v-btn text @click="showResetDialog = false">Cancel</v-btn>
+                    <v-btn color="error" @click="resetNetwork">Reset</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+    </v-app>
+
+    <script src="https://cdn.jsdelivr.net/npm/vue@2.7.16/dist/vue.js" integrity="sha384-smVS78N63G0uFpVH9bKdb+2YIW7Q9eFrle79imo+AWW6YLluQxAEK7kxLOt1bNex" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/vuetify@2.7.2/dist/vuetify.js" integrity="sha384-IufsRL4FQ+k4aWgxYvH6I1RoIrzL8Ynna+E/AavDQE9hD+UBZQLSTX2+7pPQWNsr" crossorigin="anonymous"></script>
+    <script src="https://code.jquery.com/jquery-3.3.1.js" integrity="sha384-fJU6sGmyn07b+uD1nMk7/iSb4yvaowcueiQhfVgQuD98rfva8mcr1eSvjchfpMrH" crossorigin="anonymous"></script>
+    <script src="Asset/Javascript/Common.js?v=1.05"></script>
+    <script src="Asset/Javascript/NeuralCore.js?v=1.0"></script>
+    <script src="Asset/Javascript/GradientBilliards.js?v=1.1"></script>
+
+    <script>
+        new Vue({
+            el: '#App',
+            vuetify: new Vuetify(),
+            mixins: [window.Mixins_Common],
+            data: {
+                showResetDialog: false,
+                hud: {
+                    phase: 'idle',
+                    aiScore: 0,
+                    youScore: 0,
+                    round: 0,
+                    aiShots: 0,
+                    aiHits: 0,
+                    accuracy: 0,
+                    loss: 1,
+                    missDistance: 1,
+                    thinkStep: 0,
+                    thinkMax: 48,
+                    hit: false,
+                    wins: 0,
+                    losses: 0,
+                    loaded: false,
+                    message: ''
+                }
+            },
+            computed: {
+                phaseLabel() {
+                    const labels = {
+                        idle: 'READY',
+                        placing: 'PLACING',
+                        thinking: 'DESCENDING',
+                        shot: 'FIRING',
+                        result: 'ROUND OVER',
+                        over: 'MATCH OVER'
+                    };
+                    return labels[this.hud.phase] || 'READY';
+                },
+                phaseColor() {
+                    const colors = {
+                        idle: 'blue-grey darken-2',
+                        placing: 'light-blue darken-2',
+                        thinking: 'cyan darken-2',
+                        shot: 'amber darken-2',
+                        result: 'deep-purple darken-1',
+                        over: 'grey darken-3'
+                    };
+                    return colors[this.hud.phase] || 'blue-grey';
+                },
+                networkWon() {
+                    return (this.hud.aiScore || 0) >= 5;
+                },
+                accuracyText() {
+                    if (!this.hud.aiShots) return '--';
+                    return Math.round((this.hud.accuracy || 0) * 100) + '%';
+                },
+                missText() {
+                    const value = Number(this.hud.missDistance);
+                    if (!isFinite(value)) return '--';
+                    return value.toFixed(0) + ' px';
+                },
+                roundText() {
+                    return this.hud.round + 1;
+                },
+                thinkPct() {
+                    const max = this.hud.thinkMax || 28;
+                    return Math.round(Math.min(1, (this.hud.thinkStep || 0) / max) * 100);
+                },
+                statusText() {
+                    if (this.hud.phase === 'result' || this.hud.phase === 'over') {
+                        return this.hud.hit ? 'Last shot hit' : 'Last shot missed';
+                    }
+                    return 'Waiting for the next round';
+                }
+            },
+            mounted() {
+                this.engine = new window.GradientBilliards(this.$refs.canvas, (hud) => {
+                    this.hud = hud;
+                });
+                this.engine.emitHud();
+            },
+            beforeDestroy() {
+                if (this.engine) this.engine.destroy();
+            },
+            methods: {
+                start() {
+                    if (this.engine) this.engine.startMatch();
+                },
+                shoot() {
+                    if (this.engine) this.engine.shoot();
+                },
+                next() {
+                    if (this.engine) this.engine.nextRound();
+                },
+                randomizeTarget() {
+                    if (this.engine) this.engine.randomizeTarget();
+                },
+                resetNetwork() {
+                    if (this.engine) this.engine.resetAll();
+                    this.showResetDialog = false;
+                }
+            }
+        });
+    </script>
+</body>
+
+</html>

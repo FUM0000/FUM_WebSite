@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="author" content="F U M">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-B89KY0993B"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { dataLayer.push(arguments); }
+        gtag('js', new Date());
+        gtag('config', 'G-B89KY0993B');
+    </script>
+
+    <link rel="icon" type="image/x-icon" href="Asset/Image/favicon.ico">
+    <link rel="apple-touch-icon" sizes="180x180" href="Asset/Image/Icon_1_2.png">
+    <link href="Asset/CSS/Common.css?v=1.5" rel="stylesheet" />
+    <link href="Asset/CSS/NeuralGames.css?v=1.0" rel="stylesheet" />
+
+    <title>Reward Trainer</title>
+    <meta name="description" content="A reinforcement learning sandbox: place food, hazards and walls, then watch a tiny DQN learn a policy from rewards you design.">
+    <link rel="canonical" href="https://fum0000.github.io/FUM_WebSite/Game_RewardTrainer.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="FUM Website">
+    <meta property="og:title" content="Reward Trainer">
+    <meta property="og:description" content="A reinforcement learning sandbox: place food, hazards and walls, then watch a tiny DQN learn a policy from rewards you design.">
+    <meta property="og:url" content="https://fum0000.github.io/FUM_WebSite/Game_RewardTrainer.html">
+    <meta property="og:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
+    <meta property="og:locale" content="en_US">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Reward Trainer">
+    <meta name="twitter:description" content="A reinforcement learning sandbox: place food, hazards and walls, then watch a tiny DQN learn a policy from rewards you design.">
+    <meta name="twitter:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
+    <meta name="robots" content="index, follow">
+
+    <style>
+        [v-cloak] {
+            display: none;
+        }
+
+        .rt-side {
+            padding: 2px 4px 4px;
+        }
+
+        .rt-run-indicator {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 10px;
+            border-radius: 999px;
+            background: rgba(6, 12, 24, 0.78);
+            border: 1px solid rgba(120, 180, 255, 0.28);
+            color: #d9e8fb;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            z-index: 2;
+            pointer-events: auto;
+        }
+
+        .rt-run-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #6ee7a8;
+            box-shadow: 0 0 10px rgba(110, 231, 168, 0.9);
+        }
+
+        .rt-run-dot.training {
+            background: #ffd166;
+            box-shadow: 0 0 10px rgba(255, 209, 102, 0.9);
+        }
+
+        .rt-mode-btn.active {
+            box-shadow: inset 0 0 0 1px rgba(80, 227, 255, 0.7);
+        }
+
+        .rt-hint {
+            margin-top: 6px;
+            font-size: 10px;
+            color: #78909c;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+
+<body>
+    <h1 style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">Reward Trainer</h1>
+
+    <v-app id="App" v-cloak>
+        <template>
+            <main-system-bar :drawer="Drawer" @change-drawer="ChangeDrawer">Game &gt; AI &gt; Reward Trainer</main-system-bar>
+
+            <v-main id="Main">
+                <transition name="Fade_Page">
+                    <v-container v-show="Ready_Page" fluid class="pa-4 pa-md-6">
+                        <v-row justify="center">
+                            <v-col cols="12" lg="10" xl="9">
+                                <v-card elevation="10" class="pa-2 pa-md-4">
+                                    <v-row>
+                                        <v-col cols="12" md="8">
+                                            <div class="ng-stage" style="--ng-accent: #50e3ff;">
+                                                <canvas ref="canvas" class="ng-canvas" aria-label="Reward Trainer grid world. Click cells to place food, hazards, or walls and watch a DQN learn."></canvas>
+
+                                                <div class="rt-run-indicator" v-if="hud.phase === 'watch' || hud.phase === 'training' || hud.phase === 'over'">
+                                                    <span class="rt-run-dot" :class="{ training: hud.phase === 'training' }"></span>
+                                                    <span>{{ hud.phase === 'training' ? 'TRAINING' : (hud.phase === 'over' ? 'EPISODE END' : 'WATCHING') }}</span>
+                                                    <v-btn x-small text dark @click="stop" style="margin-left:4px; min-width:0; padding:0 6px;">STOP</v-btn>
+                                                </div>
+
+                                                <div class="ng-overlay" v-if="hud.phase === 'idle'">
+                                                    <div class="ng-overlay-inner">
+                                                        <div class="ng-kicker">REINFORCEMENT LEARNING EXPERIMENT</div>
+                                                        <div class="ng-title">REWARD TRAINER</div>
+                                                        <p class="ng-lead">You design the rewards. A tiny DQN learns the policy by trial and error.</p>
+                                                        <ul class="ng-rules">
+                                                            <li><strong>Shape the world</strong> — place food (+1), hazards (-1), or walls to change what the agent experiences.</li>
+                                                            <li><strong>Train or watch</strong> — run fast training steps, or watch the agent act in real time.</li>
+                                                            <li><strong>Learn from reward</strong> — the agent is never controlled by you; it improves by maximizing return.</li>
+                                                        </ul>
+                                                        <div class="ng-meta">
+                                                            <span>BEST RETURN <strong>{{ formatReturn(hud.bestReturn) }}</strong></span>
+                                                            <span>GOALS <strong>{{ hud.totalGoals }}</strong></span>
+                                                            <span>EPISODES <strong>{{ hud.episodes }}</strong></span>
+                                                        </div>
+                                                        <div class="ng-actions">
+                                                            <v-btn large color="primary" @click="startWatch">
+                                                                <v-icon left>mdi-eye</v-icon>START WATCHING
+                                                            </v-btn>
+                                                            <v-btn large outlined color="amber lighten-2" dark @click="train600">
+                                                                <v-icon left>mdi-lightning-bolt</v-icon>TRAIN 600
+                                                            </v-btn>
+                                                        </div>
+                                                        <div class="ng-small">Click the grid to place items. Drag to paint walls or erase.</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div class="d-flex flex-wrap align-center mt-3" style="gap: 8px;">
+                                                <v-btn color="primary" @click="startWatch">
+                                                    <v-icon left>mdi-eye</v-icon>{{ hud.phase === 'idle' ? 'WATCH' : 'WATCH' }}
+                                                </v-btn>
+                                                <v-btn color="amber darken-2" dark @click="train600">
+                                                    <v-icon left>mdi-lightning-bolt</v-icon>TRAIN 600
+                                                </v-btn>
+                                                <v-btn outlined color="blue-grey" @click="stop" :disabled="hud.phase === 'idle'">
+                                                    <v-icon left>mdi-stop</v-icon>STOP
+                                                </v-btn>
+                                                <v-btn text small @click="resetWorld">
+                                                    <v-icon left small>mdi-map</v-icon>Reset world
+                                                </v-btn>
+                                                <v-btn text small color="error" @click="confirmResetAgent = true">
+                                                    <v-icon left small>mdi-refresh</v-icon>Reset agent
+                                                </v-btn>
+                                            </div>
+
+                                            <div class="ng-legend mt-2">
+                                                <span><i style="background:#50e3ff;"></i>Agent</span>
+                                                <span><i style="background:#ffd166;"></i>Goal</span>
+                                                <span><i style="background:#6ee7a8;"></i>Food +1</span>
+                                                <span><i style="background:#ff6b81;"></i>Hazard -1</span>
+                                                <span><i style="background:#5a6f8f;"></i>Wall</span>
+                                            </div>
+                                        </v-col>
+
+                                        <v-col cols="12" md="4">
+                                            <div class="rt-side">
+                                                <div class="d-flex align-center justify-space-between mb-2" style="gap: 8px;">
+                                                    <v-chip small label dark :color="phaseColor">{{ phaseLabel }}</v-chip>
+                                                    <div class="ng-sub" style="text-align:right;">{{ hud.message }}</div>
+                                                </div>
+
+                                                <div class="ng-label">BEST RETURN</div>
+                                                <div class="ng-big">{{ formatReturn(hud.bestReturn) }}</div>
+
+                                                <div class="ng-stat-row">
+                                                    <span>Last return</span>
+                                                    <strong>{{ formatReturn(hud.lastReturn) }}</strong>
+                                                </div>
+                                                <div class="ng-stat-row">
+                                                    <span>Episode steps</span>
+                                                    <strong>{{ hud.steps }} / 220</strong>
+                                                </div>
+                                                <div class="ng-stat-row">
+                                                    <span>Episodes</span>
+                                                    <strong>{{ hud.episodes }}</strong>
+                                                </div>
+                                                <div class="ng-stat-row">
+                                                    <span>Goals reached</span>
+                                                    <strong>{{ hud.goals }} (total {{ hud.totalGoals }})</strong>
+                                                </div>
+
+                                                <div class="ng-label mt-3">EPSILON (explore → exploit)</div>
+                                                <div class="ng-bar">
+                                                    <span :style="{ width: (hud.epsilon * 100).toFixed(1) + '%' }"></span>
+                                                </div>
+                                                <div class="ng-sub">{{ hud.epsilon.toFixed(3) }} · env steps {{ hud.envSteps }}</div>
+
+                                                <v-divider class="my-3"></v-divider>
+
+                                                <div class="ng-label">WORLD</div>
+                                                <div class="ng-chips">
+                                                    <span class="ng-chip ng-cool">Food <strong>{{ hud.food }}</strong></span>
+                                                    <span class="ng-chip ng-hot">Hazards <strong>{{ hud.hazards }}</strong></span>
+                                                    <span class="ng-chip">Mode <strong>{{ hud.mode }}</strong></span>
+                                                </div>
+
+                                                <div class="ng-label mt-3">PLACEMENT MODE</div>
+                                                <div class="ng-switch">
+                                                    <v-btn x-small :depressed="hud.mode === 'FOOD'" :color="hud.mode === 'FOOD' ? 'success' : ''" class="rt-mode-btn" @click="setMode('FOOD')">FOOD</v-btn>
+                                                    <v-btn x-small :depressed="hud.mode === 'HAZARD'" :color="hud.mode === 'HAZARD' ? 'error' : ''" class="rt-mode-btn" @click="setMode('HAZARD')">HAZARD</v-btn>
+                                                    <v-btn x-small :depressed="hud.mode === 'WALL'" :color="hud.mode === 'WALL' ? 'blue-grey darken-1' : ''" class="rt-mode-btn" @click="setMode('WALL')">WALL</v-btn>
+                                                    <v-btn x-small :depressed="hud.mode === 'ERASE'" :color="hud.mode === 'ERASE' ? 'grey darken-1' : ''" class="rt-mode-btn" @click="setMode('ERASE')">ERASE</v-btn>
+                                                </div>
+                                                <div class="rt-hint">Click cells to place or toggle. Drag to paint walls/erase.</div>
+
+                                                <div class="d-flex align-center mt-3" style="gap: 8px;">
+                                                    <v-switch
+                                                        v-model="policySwitch"
+                                                        dense
+                                                        hide-details
+                                                        inset
+                                                        color="amber darken-2"
+                                                        label="Show policy arrows"
+                                                        @change="togglePolicy">
+                                                    </v-switch>
+                                                </div>
+
+                                                <v-alert dense text type="info" class="mt-3 ng-help">
+                                                    The agent sees a small <strong>state</strong> (position, goal direction, nearby walls, nearest food) and outputs
+                                                    four <strong>Q-values</strong> (up/down/left/right). It picks an action with <strong>epsilon-greedy</strong> exploration,
+                                                    stores transitions in a <strong>replay buffer</strong>, and learns from random batches.
+                                                    A separate <strong>target network</strong> stabilizes the Q targets.
+                                                </v-alert>
+                                            </div>
+                                        </v-col>
+                                    </v-row>
+                                </v-card>
+                            </v-col>
+                        </v-row>
+                    </v-container>
+                </transition>
+            </v-main>
+
+            <main-navigation :drawer="Drawer" @change-drawer="ChangeDrawer"></main-navigation>
+            <main-footer></main-footer>
+        </template>
+
+        <v-dialog v-model="confirmResetAgent" max-width="420">
+            <v-card>
+                <v-card-title class="headline">Reset agent?</v-card-title>
+                <v-card-text>
+                    This clears the DQN weights, replay buffer, epsilon schedule, episode counters, and saved best/goal scores. The world layout stays the same.
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer></v-spacer>
+                    <v-btn text @click="confirmResetAgent = false">Cancel</v-btn>
+                    <v-btn color="error" text @click="resetAgent">Reset</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+    </v-app>
+
+    <script src="https://cdn.jsdelivr.net/npm/vue@2.7.16/dist/vue.js" integrity="sha384-smVS78N63G0uFpVH9bKdb+2YIW7Q9eFrle79imo+AWW6YLluQxAEK7kxLOt1bNex" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/vuetify@2.7.2/dist/vuetify.js" integrity="sha384-IufsRL4FQ+k4aWgxYvH6I1RoIrzL8Ynna+E/AavDQE9hD+UBZQLSTX2+7pPQWNsr" crossorigin="anonymous"></script>
+    <script src="https://code.jquery.com/jquery-3.3.1.js" integrity="sha384-fJU6sGmyn07b+uD1nMk7/iSb4yvaowcueiQhfVgQuD98rfva8mcr1eSvjchfpMrH" crossorigin="anonymous"></script>
+
+    <script src="Asset/Javascript/Common.js?v=1.05"></script>
+    <script src="Asset/Javascript/NeuralCore.js?v=1.0"></script>
+    <script src="Asset/Javascript/RewardTrainer.js?v=1.0"></script>
+
+    <script>
+        new Vue({
+            el: '#App',
+            vuetify: new Vuetify(),
+            mixins: [window.Mixins_Common],
+            data: {
+                confirmResetAgent: false,
+                policySwitch: false,
+                hud: {
+                    phase: 'idle',
+                    steps: 0,
+                    episodes: 0,
+                    epsilon: 1,
+                    bestReturn: null,
+                    goals: 0,
+                    food: 0,
+                    hazards: 0,
+                    mode: 'FOOD',
+                    training: false,
+                    trainingRemaining: 0,
+                    message: '',
+                    policy: false,
+                    lastReturn: 0,
+                    envSteps: 0,
+                    totalGoals: 0
+                }
+            },
+            computed: {
+                phaseLabel() {
+                    const phase = this.hud.phase || 'idle';
+                    if (phase === 'training') return 'TRAINING';
+                    if (phase === 'watch') return 'WATCHING';
+                    if (phase === 'over') return 'EPISODE END';
+                    return 'IDLE';
+                },
+                phaseColor() {
+                    const phase = this.hud.phase || 'idle';
+                    if (phase === 'training') return 'amber darken-2';
+                    if (phase === 'watch') return 'teal darken-1';
+                    if (phase === 'over') return 'deep-orange darken-1';
+                    return 'blue-grey';
+                }
+            },
+            mounted() {
+                this.engine = new window.RewardTrainer(this.$refs.canvas, (hud) => {
+                    this.hud = Object.assign({}, this.hud, hud);
+                    this.policySwitch = !!hud.policy;
+                });
+                this.engine.emitHud();
+            },
+            beforeDestroy() {
+                if (this.engine) this.engine.destroy();
+            },
+            methods: {
+                startWatch() {
+                    if (this.engine) this.engine.startWatch();
+                },
+                train600() {
+                    if (this.engine) this.engine.trainSteps(600);
+                },
+                stop() {
+                    if (this.engine) this.engine.stop();
+                },
+                resetWorld() {
+                    if (this.engine) this.engine.resetWorld();
+                },
+                resetAgent() {
+                    this.confirmResetAgent = false;
+                    if (this.engine) this.engine.resetAgent();
+                },
+                setMode(mode) {
+                    if (this.engine) this.engine.setMode(mode);
+                },
+                togglePolicy() {
+                    if (this.engine) this.engine.togglePolicy();
+                },
+                formatReturn(value) {
+                    if (value === null || value === undefined || value === -Infinity || (typeof value === 'number' && !Number.isFinite(value))) {
+                        return '--';
+                    }
+                    return Number(value).toFixed(2);
+                }
+            }
+        });
+    </script>
+</body>
+
+</html>

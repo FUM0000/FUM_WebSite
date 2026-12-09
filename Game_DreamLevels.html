@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="author" content="F U M">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-B89KY0993B"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { dataLayer.push(arguments); }
+        gtag('js', new Date());
+        gtag('config', 'G-B89KY0993B');
+    </script>
+
+    <link rel="icon" type="image/x-icon" href="Asset/Image/favicon.ico">
+    <link rel="apple-touch-icon" sizes="180x180" href="Asset/Image/Icon_1_2.png">
+    <link href="Asset/CSS/Common.css?v=1.5" rel="stylesheet" />
+    <link href="Asset/CSS/NeuralGames.css?v=1.0" rel="stylesheet" />
+
+    <title>Dream Levels</title>
+    <meta name="description" content="Dream Levels: a tiny variational autoencoder dreams dungeon maps in your browser. Play the dream, collect orbs, reach the exit, and rate it to reshape the generator.">
+    <link rel="canonical" href="https://fum0000.github.io/FUM_WebSite/Game_DreamLevels.html">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="FUM Website">
+    <meta property="og:title" content="Dream Levels">
+    <meta property="og:description" content="A tiny VAE dreams dungeon maps in your browser. Play, rate, and reshape the dream engine.">
+    <meta property="og:url" content="https://fum0000.github.io/FUM_WebSite/Game_DreamLevels.html">
+    <meta property="og:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
+    <meta property="og:locale" content="en_US">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="Dream Levels">
+    <meta name="twitter:description" content="A tiny VAE dreams dungeon maps in your browser. Play, rate, and reshape the dream engine.">
+    <meta name="twitter:image" content="https://fum0000.github.io/FUM_WebSite/Asset/Image/Icon_1_2.png">
+    <meta name="robots" content="index, follow">
+
+    <style>
+        [v-cloak] {
+            display: none;
+        }
+
+        .dl-progress {
+            max-width: 420px;
+            margin: 14px auto 0;
+        }
+
+        .dl-progress-text {
+            margin-top: 8px;
+            font-size: 11px;
+            color: rgba(200, 225, 255, 0.72);
+        }
+
+        .dl-side-note {
+            margin-top: 8px;
+            font-size: 10px;
+            line-height: 1.6;
+            color: #78909c;
+        }
+    </style>
+</head>
+
+<body>
+    <h1 style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">Dream Levels</h1>
+
+    <v-app id="App" v-cloak>
+        <template>
+            <main-system-bar :drawer="Drawer" @change-drawer="ChangeDrawer">Game &gt; AI &gt; Dream Levels</main-system-bar>
+
+            <v-main id="Main">
+                <transition name="Fade_Page">
+                    <v-container v-show="Ready_Page" fluid class="pa-4 pa-md-6">
+                        <v-row justify="center">
+                            <v-col cols="12" lg="10" xl="9">
+                                <v-card elevation="10" class="pa-2 pa-md-4">
+                                    <v-row>
+                                        <v-col cols="12" md="8">
+                                            <div class="ng-stage" style="--ng-accent:#9fa8ff;">
+                                                <canvas ref="canvas" class="ng-canvas" aria-label="Dream Levels dungeon arena. Move with WASD or arrow keys, or drag on the canvas."></canvas>
+
+                                                <div class="ng-overlay" v-if="hud.phase === 'idle'">
+                                                    <div class="ng-overlay-inner">
+                                                        <div class="ng-kicker">GENERATIVE MODEL EXPERIMENT</div>
+                                                        <div class="ng-title">DREAM LEVELS</div>
+                                                        <p class="ng-lead">A tiny variational autoencoder learns dungeon structure, then dreams new playable maps from latent noise. Your ratings decide which dreams become training data.</p>
+                                                        <ul class="ng-rules">
+                                                            <li><strong>Wake the engine</strong> — the VAE warms up on procedural maps before play.</li>
+                                                            <li><strong>Play the dream</strong> — collect 3 data orbs and reach the exit within 60 seconds.</li>
+                                                            <li><strong>Rate the dream</strong> — GOOD DREAM adds the map to the real pool and shifts future generations.</li>
+                                                        </ul>
+                                                        <div class="ng-meta">
+                                                            <span>BEST <strong>{{ hud.bestScore }}</strong></span>
+                                                            <span>LEVELS <strong>{{ hud.levels }}</strong></span>
+                                                            <span>POOL <strong>{{ hud.poolSize }}</strong></span>
+                                                            <span>EPOCH <strong>{{ hud.epoch }}</strong></span>
+                                                        </div>
+                                                        <v-btn x-large color="deep-purple lighten-1" dark @click="start">
+                                                            <v-icon left>mdi-play</v-icon>START
+                                                        </v-btn>
+                                                        <div class="ng-small">WASD / arrow keys to move · Drag on the arena on touch devices</div>
+                                                    </div>
+                                                </div>
+
+                                                <div class="ng-overlay" v-if="hud.phase === 'training'">
+                                                    <div class="ng-overlay-inner">
+                                                        <div class="ng-kicker">WARMING UP</div>
+                                                        <div class="ng-title">TRAINING DREAM ENGINE</div>
+                                                        <p class="ng-lead">The encoder compresses maps into a latent space and the decoder learns to rebuild them. This runs in small chunks so the page stays responsive.</p>
+                                                        <div class="dl-progress">
+                                                            <v-progress-linear :value="warmupPct" height="10" rounded color="deep-purple lighten-2" background-color="rgba(255,255,255,0.12)"></v-progress-linear>
+                                                            <div class="dl-progress-text">{{ hud.warmupDone }} / {{ hud.warmupTotal }} warm-up batches · loss {{ hud.loss.toFixed(4) }} · KL {{ hud.kl.toFixed(4) }}</div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div class="ng-overlay" v-if="hud.phase === 'result'">
+                                                    <div class="ng-overlay-inner">
+                                                        <div class="ng-kicker">DREAM COMPLETE</div>
+                                                        <div class="ng-title" :class="{ 'ng-bad': !hud.levelWon }">{{ hud.levelWon ? 'DREAM CLEARED' : 'DREAM FADED' }}</div>
+                                                        <div class="ng-final">{{ hud.score }}</div>
+                                                        <div class="ng-final-grid">
+                                                            <div><span>Best</span><strong>{{ hud.bestScore }}</strong></div>
+                                                            <div><span>Orbs</span><strong>{{ hud.orbs }}/{{ hud.orbsMax }}</strong></div>
+                                                            <div><span>Recon loss</span><strong>{{ hud.loss.toFixed(4) }}</strong></div>
+                                                            <div><span>KL</span><strong>{{ hud.kl.toFixed(4) }}</strong></div>
+                                                        </div>
+                                                        <p class="ng-lead">{{ hud.message }}</p>
+                                                        <div class="ng-actions">
+                                                            <v-btn color="success" @click="keepLevel">
+                                                                <v-icon left>mdi-thumb-up</v-icon>GOOD DREAM
+                                                            </v-btn>
+                                                            <v-btn color="primary" outlined dark @click="nextLevel">
+                                                                <v-icon left>mdi-skip-next</v-icon>NEXT DREAM
+                                                            </v-btn>
+                                                        </div>
+                                                        <div class="ng-small">GOOD DREAM adds this map to the training pool (+25 score bonus).</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div class="d-flex flex-wrap align-center mt-3" style="gap:10px;">
+                                                <v-btn color="deep-purple lighten-1" dark @click="start" :disabled="hud.phase === 'training'">
+                                                    <v-icon left>mdi-play</v-icon>{{ hud.phase === 'idle' ? 'START' : 'NEW DREAM' }}
+                                                </v-btn>
+                                                <v-btn color="info" outlined @click="nextLevel" :disabled="hud.phase !== 'play'">
+                                                    <v-icon left>mdi-shuffle-variant</v-icon>REROLL
+                                                </v-btn>
+                                                <v-btn text small @click="showResetDialog = true">
+                                                    <v-icon left small>mdi-brain</v-icon>Reset dream engine
+                                                </v-btn>
+                                            </div>
+
+                                            <div class="ng-legend">
+                                                <span><i style="background:#ffd166;"></i>Player</span>
+                                                <span><i style="background:#50e3ff;"></i>Data orb</span>
+                                                <span><i style="background:#6ee7a8;"></i>Exit (after 3 orbs)</span>
+                                                <span><i style="background:#162845;"></i>Wall</span>
+                                            </div>
+                                        </v-col>
+
+                                        <v-col cols="12" md="4">
+                                            <div class="pa-1">
+                                                <div class="d-flex align-center flex-wrap" style="gap:8px; margin-bottom:8px;">
+                                                    <v-chip small label dark :color="phaseColor">{{ phaseLabel }}</v-chip>
+                                                    <div class="ng-sub" style="flex:1; min-width:120px;">{{ hud.message }}</div>
+                                                </div>
+
+                                                <div class="ng-label">BEST SCORE</div>
+                                                <div class="ng-big">{{ hud.bestScore }}</div>
+
+                                                <div class="ng-chips">
+                                                    <span class="ng-chip">Time <strong>{{ hud.timeLeft.toFixed(1) }}s</strong></span>
+                                                    <span class="ng-chip ng-cool">Orbs <strong>{{ hud.orbs }}/{{ hud.orbsMax }}</strong></span>
+                                                    <span class="ng-chip">Levels <strong>{{ hud.levels }}</strong></span>
+                                                </div>
+
+                                                <v-divider class="my-3"></v-divider>
+
+                                                <div class="ng-label">VAE STATUS</div>
+                                                <div class="ng-stat-row"><span>Epoch (batches)</span><strong>{{ hud.epoch }}</strong></div>
+                                                <div class="ng-stat-row"><span>Reconstruction loss</span><strong>{{ hud.loss.toFixed(4) }}</strong></div>
+                                                <div class="ng-stat-row"><span>KL divergence</span><strong>{{ hud.kl.toFixed(4) }}</strong></div>
+                                                <div class="ng-stat-row"><span>Real-map pool</span><strong>{{ hud.poolSize }}</strong></div>
+                                                <div class="ng-stat-row"><span>Map source</span><strong>{{ sourceLabel }}</strong></div>
+
+                                                <div class="ng-label mt-3">WARM-UP / TRAINING</div>
+                                                <div class="ng-bar"><span :style="{ width: warmupPct + '%' }"></span></div>
+                                                <div class="ng-sub">{{ hud.warmupDone }} / {{ hud.warmupTotal }} warm-up batches</div>
+
+                                                <v-divider class="my-3"></v-divider>
+
+                                                <v-alert dense text type="info" class="ng-help mb-2">
+                                                    The encoder compresses a 20×12 map into an 8-number latent vector (mean + variance). The decoder reconstructs a map from that latent space. When you rate a dream as GOOD, its map is added to the training pool, so future samples drift toward layouts you liked.
+                                                </v-alert>
+
+                                                <div class="dl-side-note">Training runs in small frame chunks (2 batches × 6 samples) during idle and play to keep the UI responsive.</div>
+                                            </div>
+                                        </v-col>
+                                    </v-row>
+                                </v-card>
+                            </v-col>
+                        </v-row>
+                    </v-container>
+                </transition>
+            </v-main>
+
+            <main-navigation :drawer="Drawer" @change-drawer="ChangeDrawer"></main-navigation>
+            <main-footer></main-footer>
+        </template>
+
+        <v-dialog v-model="showResetDialog" max-width="460">
+            <v-card>
+                <v-card-title class="text-h6">Reset dream engine?</v-card-title>
+                <v-card-text>
+                    This recreates the VAE, clears the training pool, epochs, and saved best score/levels in this browser. The engine will warm up again from scratch.
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer></v-spacer>
+                    <v-btn text @click="showResetDialog = false">Cancel</v-btn>
+                    <v-btn color="error" @click="resetAll">Reset</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+    </v-app>
+
+    <script src="https://cdn.jsdelivr.net/npm/vue@2.7.16/dist/vue.js" integrity="sha384-smVS78N63G0uFpVH9bKdb+2YIW7Q9eFrle79imo+AWW6YLluQxAEK7kxLOt1bNex" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/vuetify@2.7.2/dist/vuetify.js" integrity="sha384-IufsRL4FQ+k4aWgxYvH6I1RoIrzL8Ynna+E/AavDQE9hD+UBZQLSTX2+7pPQWNsr" crossorigin="anonymous"></script>
+    <script src="https://code.jquery.com/jquery-3.3.1.js" integrity="sha384-fJU6sGmyn07b+uD1nMk7/iSb4yvaowcueiQhfVgQuD98rfva8mcr1eSvjchfpMrH" crossorigin="anonymous"></script>
+    <script src="Asset/Javascript/Common.js?v=1.05"></script>
+    <script src="Asset/Javascript/NeuralCore.js?v=1.0"></script>
+    <script src="Asset/Javascript/DreamLevels.js?v=1.0"></script>
+
+    <script>
+        new Vue({
+            el: '#App',
+            vuetify: new Vuetify(),
+            mixins: [window.Mixins_Common],
+            data: {
+                showResetDialog: false,
+                hud: {
+                    phase: 'training',
+                    timeLeft: 60,
+                    score: 0,
+                    bestScore: 0,
+                    levels: 0,
+                    orbs: 0,
+                    orbsMax: 3,
+                    loss: 0,
+                    kl: 0,
+                    epoch: 0,
+                    poolSize: 0,
+                    message: 'Training the dream engine...',
+                    training: true,
+                    warmupProgress: 0,
+                    warmupDone: 0,
+                    warmupTotal: 360,
+                    levelWon: false,
+                    mapSource: 'real'
+                }
+            },
+            computed: {
+                phaseLabel() {
+                    const labels = {
+                        idle: 'READY',
+                        training: 'TRAINING',
+                        play: 'DREAMING',
+                        result: 'RESULT'
+                    };
+                    return labels[this.hud.phase] || 'READY';
+                },
+                phaseColor() {
+                    const colors = {
+                        idle: 'blue-grey darken-2',
+                        training: 'deep-purple darken-1',
+                        play: 'indigo darken-2',
+                        result: 'teal darken-2'
+                    };
+                    return colors[this.hud.phase] || 'blue-grey';
+                },
+                warmupPct() {
+                    return Math.round((this.hud.warmupProgress || 0) * 100);
+                },
+                sourceLabel() {
+                    if (this.hud.mapSource === 'dream') return 'Dream';
+                    if (this.hud.mapSource === 'fallback') return 'Fallback';
+                    return 'Real';
+                }
+            },
+            mounted() {
+                this.engine = new window.DreamLevels(this.$refs.canvas, (hud) => {
+                    this.hud = hud;
+                });
+                this.engine.emitHud(true);
+            },
+            beforeDestroy() {
+                if (this.engine) this.engine.destroy();
+            },
+            methods: {
+                start() {
+                    if (this.engine) this.engine.start();
+                },
+                nextLevel() {
+                    if (this.engine) this.engine.nextLevel();
+                },
+                keepLevel() {
+                    if (this.engine) this.engine.keepLevel();
+                },
+                resetAll() {
+                    if (this.engine) this.engine.resetAll();
+                    this.showResetDialog = false;
+                }
+            }
+        });
+    </script>
+</body>
+
+</html>
